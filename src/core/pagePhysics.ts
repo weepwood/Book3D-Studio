@@ -1,7 +1,7 @@
 import {PRESS_REFERENCE as R} from './pressReference'
 import type {ChunkMotion} from './chunkMotion'
 export const clamp=(x:number,min=0,max=1)=>Math.max(min,Math.min(max,x))
-export type TurnState={direction:1|-1;progress:number;renderProgress:number;velocity:number;grip:number;preview:boolean;dragTarget:number;curlAmount:number;grabU:number;span?:number;chunkElapsed?:number;chunkGesture?:boolean;chunkMotion?:ChunkMotion;dragOrigin?:number}
+export type TurnState={tip?:{angle:number;release?:{start:number;elapsed:number;goal:number}};direction:1|-1;progress:number;renderProgress:number;velocity:number;grip:number;preview:boolean;dragTarget:number;curlAmount:number;grabU:number;span?:number;chunkElapsed?:number;chunkGesture?:boolean;chunkMotion?:ChunkMotion;dragOrigin?:number}
 export function newTurn(direction:1|-1,grip=0,preview=false):TurnState{return {direction,progress:0,renderProgress:0,velocity:0,grip:clamp(grip,-1,1),preview,dragTarget:0,curlAmount:0,grabU:1}}
 // Angular snap behavior observed in the reference. The editor duration remains an optional time scale.
 export function stepTurn(progress:number,velocity:number,target:number,dt:number,duration:number,queued=false){
@@ -44,9 +44,9 @@ export function stackLayout(index:number,count:number,depth:number,turn:{directi
   const left=unit*(read-(active&&turn!.direction===-1?1:0)),right=unit*(n-read-(active&&turn!.direction===1?1:0))
   return {left,right,moving:active?unit:0}
 }
-export function anchorBetween(from:{x:number;z:number},to:{x:number;z:number},p:number){
+export function anchorBetween(from:{x:number;z:number},to:{x:number;z:number},p:number,liftDepth=Math.abs(to.z-from.z)){
   p=clamp(p)
-  return {x:from.x+(to.x-from.x)*p,z:from.z+(to.z-from.z)*p+Math.sin(Math.PI*p)*Math.abs(to.z-from.z)*.55}
+  return {x:from.x+(to.x-from.x)*p,z:from.z+(to.z-from.z)*p+Math.sin(Math.PI*p)*liftDepth*.55}
 }
 
 // Direct manipulation uses the projected page travel, not the whole canvas.
@@ -55,4 +55,11 @@ export function projectedDrag(x:number,y:number,dx:number,dy:number,travel:numbe
 export function stepManualRelease(progress:number,target:0|1,dt:number,duration:number){
  const rate=8/Math.max(.3,duration),next=progress+(target-progress)*(1-Math.exp(-rate*clamp(dt,0,.25)))
  return Math.abs(target-next)<.002?{progress:target,velocity:0,settled:true}:{progress:next,velocity:0,settled:false}
+}
+
+// Freeze the screen-space axis at pointer down so camera changes or the
+// moving page cannot change drag gain halfway through a gesture.
+export function dragAxis(hit:{travelX:number;travelY:number;direction:1|-1}){
+ const length=Math.hypot(hit.travelX,hit.travelY)
+ return {dx:length>8?hit.travelX/length:-hit.direction,dy:length>8?hit.travelY/length:0,distance:Math.max(48,length)}
 }

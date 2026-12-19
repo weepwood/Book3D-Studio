@@ -24,7 +24,9 @@ try{
        }
      })
    })
-   console.log('Capturing '+name+' '+url);await page.goto(url);try{await page.locator('.canvas-host canvas').waitFor()}catch(e){await page.screenshot({path:dir+'/'+name+'-startup-error.png'});throw Error(name+' startup failed: '+errors.join('; ')+' '+await page.locator('body').innerText(),{cause:e})}
+   console.log('Capturing '+name+' '+url);const target=new URL(url)
+   if(name==='candidate')target.searchParams.set('legacy','1')
+   await page.goto(target.href);try{await page.locator('.canvas-host canvas').waitFor()}catch(e){await page.screenshot({path:dir+'/'+name+'-startup-error.png'});throw Error(name+' startup failed: '+errors.join('; ')+' '+await page.locator('body').innerText(),{cause:e})}
    await page.locator('input[type=file][accept=".json,application/json"]').setInputFiles({name:'visual-book.json',mimeType:'application/json',buffer:fixture})
    await page.waitForTimeout(1200)
    const host=page.locator('.canvas-host')

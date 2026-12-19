@@ -1,7 +1,7 @@
 import {test,expect} from '@playwright/test'
 test.use({hasTouch:true})
 test('双指缩放接管、释放后单页吸附且不误翻页',async({page},testInfo)=>{
- await page.goto('/')
+ await page.goto('/?legacy')
  const host=page.locator('.canvas-host');await page.getByRole('button',{name:'打开书籍',exact:true}).click()
  await expect(host).toHaveAttribute('data-page-ready','true',{timeout:15000})
  const b=(await host.boundingBox())!,x=b.x+b.width/2,y=b.y+b.height/2

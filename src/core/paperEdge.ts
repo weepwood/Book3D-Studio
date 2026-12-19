@@ -15,3 +15,21 @@ export function paperEdgeTexture(color:string,vertical:boolean){
  let seed=193;for(let i=0;i<96;i++){seed=(seed*1664525+1013904223)>>>0;const u=seed%128;seed=(seed*1664525+1013904223)>>>0;const v=seed%128;ctx.fillStyle=i%2?'#ffffff09':'#00000009';ctx.fillRect(vertical?u:v,vertical?v:u,vertical?1:4,vertical?4:1)}
  const map=new T.CanvasTexture(canvas);map.colorSpace=T.SRGBColorSpace;map.wrapS=map.wrapT=T.RepeatWrapping;map.anisotropy=4;return map
 }
+
+// Distances are measured in the rest material, so occlusion follows the
+// binding even when the book bends or changes the left/right split.
+export function shadePaperEdge(mat:T.MeshStandardMaterial){
+ mat.customProgramCacheKey=()=> 'book3d-cut-paper-1'
+ mat.onBeforeCompile=shader=>{
+   shader.vertexShader=shader.vertexShader
+     .replace('#include <common>','#include <common>\nattribute vec4 edgeDistance; varying vec4 cutDistance;')
+     .replace('#include <begin_vertex>','#include <begin_vertex>\ncutDistance=edgeDistance;')
+   shader.fragmentShader=shader.fragmentShader
+     .replace('#include <common>','#include <common>\nvarying vec4 cutDistance;')
+     .replace('#include <map_fragment>',`#include <map_fragment>
+       vec3 falloff=1.0-smoothstep(vec3(0.),vec3(.56,1.,.32),max(vec3(cutDistance.xy,min(cutDistance.z,cutDistance.w)),vec3(0.)));
+       vec3 visibility=1.0-vec3(.33,.21,.12)*falloff*falloff;
+       diffuseColor.rgb*=visibility.x*visibility.y*visibility.z;
+     `)
+ }
+}

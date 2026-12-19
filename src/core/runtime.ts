@@ -1,3 +1,4 @@
+import {presentationPose,presentationTime} from './presentation'
 import * as T from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
@@ -9,12 +10,34 @@ import {initialReadingView,clampReadingView,zoomAround,springReading,panLimits,r
 import type {BookConfig} from './schema'
 import {READ_ANGLE,leafCount,easeTurn,clamp01,nextLeaf} from './pages'
 import {newChunkMotion,regrabChunkMotion,stepChunk,chunkCanCommit} from './chunkMotion'
-import {newTurn,stepTurn,releaseCommit,followDrag,followRender,stepManualRelease,type TurnState} from './pagePhysics'
+import {dragAxis,projectedDrag,newTurn,stepTurn,releaseCommit,followDrag,followRender,stepManualRelease,type TurnState} from './pagePhysics'
+import {dragTipAngle} from './pageTip'
 import {curlTarget} from './pageChain'
-import {referenceDragProgress} from './pressReference'
 import {desiredBatch,orderedProgress,openingLeaves,OPENING_DROP_MS,activeSpan} from './pageWindow'
 import {RenderProbe} from './renderProbe'
+import {resolveQuality,type QualityProfile} from './quality'
 import {PRESS_SCENE,coverProgress,brakeRetention,isBrakeable,READING_POSE_ADAPTER} from './referenceScene'
+// Soft studio backdrop: a radial gradient around the configured background
+// colour. It is a tiny screen-space quad, independent of scene geometry.
+function backdropTexture(color:string){
+  const base=new T.Color(color)
+  const center='#'+base.clone().lerp(new T.Color('#ffffff'),.16).getHexString()
+  const edge='#'+base.clone().lerp(new T.Color('#3d3a33'),.14).getHexString()
+  const c=document.createElement('canvas');c.width=c.height=256;const g=c.getContext('2d')!
+  const grad=g.createRadialGradient(128,92,6,128,128,196)
+  grad.addColorStop(0,center);grad.addColorStop(.55,color);grad.addColorStop(1,edge)
+  g.fillStyle=grad;g.fillRect(0,0,256,256)
+  const tex=new T.CanvasTexture(c);tex.colorSpace=T.SRGBColorSpace;tex.minFilter=T.LinearFilter;tex.magFilter=T.LinearFilter;tex.generateMipmaps=false;return tex
+}
+// Baked soft contact shadow. Used in full mode as extra grounding and in lite
+// mode instead of the real-time shadow map, keeping depth without a shadow pass.
+function contactShadowTexture(){
+  const c=document.createElement('canvas');c.width=c.height=256;const g=c.getContext('2d')!
+  const grad=g.createRadialGradient(128,128,6,128,128,128)
+  grad.addColorStop(0,'rgba(24,21,16,0.62)');grad.addColorStop(.45,'rgba(24,21,16,0.30)');grad.addColorStop(1,'rgba(24,21,16,0)')
+  g.fillStyle=grad;g.fillRect(0,0,256,256)
+  const tex=new T.CanvasTexture(c);tex.colorSpace=T.SRGBColorSpace;tex.minFilter=T.LinearFilter;tex.magFilter=T.LinearFilter;tex.generateMipmaps=false;return tex
+}
 export class BookRuntime {
   private renderer:T.WebGLRenderer
   private warmedTextures=0
@@ -24,10 +47,24 @@ export class BookRuntime {
   private controls:OrbitControls
   private book:ReturnType<typeof createBook>
   private floor:T.Mesh<T.PlaneGeometry,T.ShadowMaterial>
+  private contact:T.Mesh<T.PlaneGeometry,T.MeshBasicMaterial>
+  private contactMap:T.Texture
+  private backdrop:T.Texture|null=null
+  private basePixelRatio=1
+  private pixelScale=1
+  private lastDrawAt=0
+  private slowFrames=0
   private light=new T.DirectionalLight()
   private fill=new T.DirectionalLight()
   private ambient=new T.AmbientLight()
-  private coverMotion:{from:number;to:number;elapsed:number}|null=null
+  private pitchTarget=0
+  private pitchFollow=0
+  private presentationAuto=true
+  private perspectiveView=true
+  private pointerOrbit=false
+  private travel=0
+  private fittedDistance=1
+  private coverMotion:{from:number;to:number;elapsed:number;startTravel:number;full:boolean}|null=null
   private dropElapsed=2000
   private openingActive=false
   private groupDrag=1
@@ -82,7 +119,7 @@ export class BookRuntime {
   private cameraMoving=false
   private touchPoints=new Map<number,{x:number;y:number}>()
   private touchMode:'idle'|'pending'|'page'|'pan'|'pinch'|'hold'='idle'
-  private touchStart:{x:number;y:number;time:number;view:ReadingView;lastX:number;velocityX:number;direction?:1|-1;progress?:number;distance?:number}|null=null
+  private touchStart:{x:number;y:number;time:number;view:ReadingView;lastX:number;velocityX:number;axis?:ReturnType<typeof dragAxis>;progress?:number;distance?:number}|null=null
   private touchPinch:{x:number;y:number;distance:number;view:ReadingView}|null=null
   private cameraPan:{id:number;x:number;y:number;start:ReadingView}|null=null
   private groupProbeKey=''
@@ -106,33 +143,49 @@ export class BookRuntime {
   private dragging=false
   private settledIndex=-1
   private config:BookConfig
+  private quality:QualityProfile
   private disposed=false
   private reduced=window.matchMedia('(prefers-reduced-motion: reduce)')
   constructor(private host:HTMLElement,c:BookConfig,private onPageIndex?:(index:number)=>void,private onContextStatus?:(status:'lost'|'restored')=>void){
-    this.config={...c};this.open=c.opening>=READ_ANGLE?180:c.opening;this.index=nextLeaf(0,c.pageIndex,leafCount(c))
-    this.renderer=new T.WebGLRenderer({antialias:true,alpha:true})
+    this.config={...c};this.open=c.opening>=READ_ANGLE?180:c.opening;this.travel=this.open/180;this.index=nextLeaf(0,c.pageIndex,leafCount(c))
+    // Software rasterizers (preview sandboxes, GPU-less machines) use a
+    // lighter profile; hardware GPUs keep MSAA, Retina sharpness and 2K shadows.
+    this.quality=resolveQuality(new URLSearchParams(location.search).get('quality'),host.clientWidth<640)
+    this.renderer=new T.WebGLRenderer({antialias:!this.quality.lite,alpha:true,powerPreference:'high-performance'})
+    this.host.dataset.quality=this.quality.level
     if(new URLSearchParams(location.search).get('perf')==='1')this.perf=new RenderProbe(this.renderer.getContext() as WebGL2RenderingContext,host)
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio,2))
-    this.renderer.shadowMap.enabled=true;this.renderer.shadowMap.type=T.PCFShadowMap
+    this.basePixelRatio=Math.min(window.devicePixelRatio,this.quality.maxPixelRatio)
+    this.renderer.setPixelRatio(this.basePixelRatio)
+    this.renderer.shadowMap.enabled=this.quality.shadowMapSize>0;this.renderer.shadowMap.type=T.PCFShadowMap
     this.renderer.toneMapping=T.ACESFilmicToneMapping;this.renderer.outputColorSpace=T.SRGBColorSpace
     this.renderer.domElement.setAttribute('aria-label','三维书籍预览')
     host.appendChild(this.renderer.domElement)
     this.renderer.domElement.addEventListener('webglcontextlost',this.contextLostHandler)
     this.renderer.domElement.addEventListener('webglcontextrestored',this.contextRestoredHandler)
     const pmrem=new T.PMREMGenerator(this.renderer), room=new RoomEnvironment()
-    this.environment=pmrem.fromScene(room,.04);this.scene.environment=this.environment.texture
+    // IBL is the most expensive per-pixel term on software rasterizers; the
+    // lite profile lights the scene with the same direct lights only.
+    this.environment=pmrem.fromScene(room,.04);this.scene.environment=this.quality.environment?this.environment.texture:null
     room.dispose();pmrem.dispose()
     this.camera.position.set(3,2,5)
     this.controls=new OrbitControls(this.camera,this.renderer.domElement)
+    this.controls.addEventListener('start',()=>{this.pointerOrbit=true})
+    this.controls.addEventListener('change',()=>{
+      if(this.pointerOrbit&&!this.orbitReading)this.presentationAuto=false
+    })
+    this.controls.addEventListener('end',()=>{this.pointerOrbit=false})
     this.controls.enablePan=true;this.controls.minDistance=2;this.controls.maxDistance=15;this.controls.enableDamping=true;this.controls.dampingFactor=.12;this.controls.rotateSpeed=.65;this.controls.zoomSpeed=.8;this.controls.zoomToCursor=true
     this.controls.addEventListener('change',this.invalidate);this.controls.addEventListener('start',this.cancelOrbitTransition);this.controls.addEventListener('start',this.cancelModeTransition)
-    this.light.position.set(-3,5,5);this.light.castShadow=true
-    const size=host.clientWidth<640?PRESS_SCENE.mobileShadowMap:PRESS_SCENE.shadowMap;this.light.shadow.mapSize.set(size,size)
+    this.light.position.set(-3,5,5);this.light.castShadow=this.quality.shadowMapSize>0
+    const size=Math.max(1,this.quality.shadowMapSize);this.light.shadow.mapSize.set(size,size)
     Object.assign(this.light.shadow.camera,{left:-5,right:5,top:5,bottom:-5,far:20})
     this.scene.add(this.light,this.fill,this.ambient)
-    this.floor=new T.Mesh(new T.PlaneGeometry(30,30),new T.ShadowMaterial({opacity:.20}))
+    this.floor=new T.Mesh(new T.PlaneGeometry(30,30),new T.ShadowMaterial({opacity:.17}))
     this.floor.rotation.x=-Math.PI/2;this.floor.receiveShadow=true;this.scene.add(this.floor)
-    this.book=createBook(c,this.invalidate,this.warmTexture);this.book.setReading(this.index,[]);this.scene.add(this.book.root)
+    this.contactMap=contactShadowTexture()
+    this.contact=new T.Mesh(new T.PlaneGeometry(1,1),new T.MeshBasicMaterial({map:this.contactMap,transparent:true,depthWrite:false,opacity:.2,toneMapped:false}))
+    this.contact.rotation.x=-Math.PI/2;this.contact.renderOrder=1;this.scene.add(this.contact)
+    this.book=createBook(c,this.invalidate,this.warmTexture,this.geometryOptions());this.book.setReading(this.index,[]);this.scene.add(this.book.root)
     this.resize=new ResizeObserver(this.onResize);this.resize.observe(host)
     this.renderer.domElement.addEventListener('pointermove',this.hover)
     this.renderer.domElement.addEventListener('pointerleave',this.leave)
@@ -144,33 +197,81 @@ export class BookRuntime {
     this.host.addEventListener('lostpointercapture',this.readPanEnd,true)
     this.apply(c);this.onResize();this.fit()
   }
+  private geometryOptions(){return {pageSegU:this.quality.pageSegmentsU,pageSegV:this.quality.pageSegmentsV,paperGrain:this.quality.paperGrain,pageTextureWidth:this.quality.pageTextureWidth}}
+  private resetPointers(){
+    // Once pointer ownership is lost, resume following the configured target.
+    if(this.dragging){this.endPageDrag(false);this.releaseGoal=null}
+    this.touchPoints.clear();this.touchMode='idle';this.touchStart=null;this.touchPinch=null
+  }
   cancelInteraction(){
     this.cancelModeTransition();
-    const index=this.endPageDrag(false);this.clearPageHover();this.cameraPan=null;this.touchPoints.clear();this.touchMode='idle';this.touchStart=null;this.touchPinch=null
+    const index=this.endPageDrag(false);this.clearPageHover();this.cameraPan=null;this.resetPointers()
     if(this.readingBounds)this.readingTarget=clampReadingView(this.readingView,this.readingBounds);this.invalidate();return index
   }
   private contextLostHandler=(e:Event)=>{e.preventDefault();if(this.disposed)return;this.contextLost=true;this.contactWorker?.reset();this.perf?.dispose();this.perf=null;cancelAnimationFrame(this.frame);this.frame=0;this.clearPageHover();this.host.dataset.contextStatus='lost';this.onContextStatus?.('lost')}
   private contextRestoredHandler=()=>{if(this.disposed)return;this.host.dataset.contextStatus='restored';this.onContextStatus?.('restored')}
   private onResize=()=>{this.cancelModeTransition();const w=this.host.clientWidth,h=this.host.clientHeight;if(!w||!h)return;this.renderer.setSize(w,h,false);this.camera.aspect=w/h;this.readingBounds=null;this.camera.clearViewOffset();this.camera.updateProjectionMatrix();this.invalidate()}
-  private hover=(e:PointerEvent)=>{if(this.config.opening>=READ_ANGLE||this.config.interaction!=='hover'||this.reduced.matches||e.pointerType==='touch')return;const b=this.host.getBoundingClientRect();this.book.root.rotation.y=T.MathUtils.degToRad(this.config.yaw)+(e.clientX-b.left-b.width/2)/b.width*.65;this.book.root.rotation.x=T.MathUtils.degToRad(this.config.pitch)+(e.clientY-b.top-b.height/2)/b.height*.4;this.invalidate()}
-  private leave=()=>{this.clearPageHover();if(this.config.opening>=READ_ANGLE)return;this.book.root.rotation.set(T.MathUtils.degToRad(this.config.pitch),T.MathUtils.degToRad(this.config.yaw),0);this.invalidate()}
+  private hover=(e:PointerEvent)=>{
+    if(this.reduced.matches||e.pointerType==='touch')return
+    const b=this.host.getBoundingClientRect()
+    if(this.config.opening>=READ_ANGLE){
+      if(this.openingActive||this.orbitReading||e.buttons||this.dragging||!b.height)return
+      const v=T.MathUtils.clamp(1-2*(e.clientY-b.top)/b.height,-1,1)
+      this.pitchTarget=v*(v>=0?10:12)
+      this.invalidate()
+      return
+    }
+    if(this.config.interaction!=='hover')return
+    this.book.root.rotation.y=T.MathUtils.degToRad(this.config.yaw)+(e.clientX-b.left-b.width/2)/b.width*.65;this.book.root.rotation.x=T.MathUtils.degToRad(this.config.pitch)+(e.clientY-b.top-b.height/2)/b.height*.4;this.invalidate()}
+  private leave=()=>{this.pitchTarget=0;this.invalidate();this.clearPageHover();if(this.config.opening>=READ_ANGLE)return;this.book.root.rotation.set(T.MathUtils.degToRad(this.config.pitch),T.MathUtils.degToRad(this.config.yaw),0);this.invalidate()}
   invalidate=()=>{if(!this.disposed&&!this.contextLost&&!this.frame&&!this.drawing){this.last=performance.now();this.frame=requestAnimationFrame(this.draw)}}
   private draw=(now:number)=>{
     this.frame=0;if(this.disposed||this.contextLost)return;this.drawing=true
     this.perf?.start(now)
+    // Adaptive resolution for slow renderers: sustained frames above ~31ms
+    // during motion step the pixel ratio down once, then stay stable.
+    {
+      const gap=this.lastDrawAt?now-this.lastDrawAt:0;this.lastDrawAt=now
+      const moving=!!this.coverMotion||!!this.turn||this.orbitMoving||!!this.orbitTransition||!!this.modeTransition||this.cameraMoving||!!this.cameraPan
+      const floor=this.quality.lite?.6:.5
+      if(moving&&gap>0&&gap<400){if(gap>32){if(++this.slowFrames>=10&&this.pixelScale>floor){this.pixelScale=Math.max(floor,this.pixelScale-.2);this.renderer.setPixelRatio(this.basePixelRatio*this.pixelScale);this.host.dataset.pixelScale=this.pixelScale.toFixed(2);this.slowFrames=0}}else this.slowFrames=Math.max(0,this.slowFrames-1)}else if(gap>=400)this.slowFrames=0
+    }
     const openingTarget=this.config.opening>=READ_ANGLE?180:this.config.opening
     this.orbitMoving=this.controls.enabled&&this.controls.update()
     const dt=Math.min(.25,Math.max(0,(now-this.last)/1000));this.last=now
     if(this.orbitTransition){const a=this.orbitTransition;a.elapsed+=dt;const t=Math.min(1,a.elapsed/.28),e=t*t*(3-2*t),q=new T.Quaternion().setFromUnitVectors(a.from.clone().normalize(),a.to.clone().normalize());const dir=a.from.clone().normalize().applyQuaternion(new T.Quaternion().slerp(q,e));this.camera.position.copy(this.controls.target).addScaledVector(dir,T.MathUtils.lerp(a.from.length(),a.to.length(),e));this.controls.update();if(t===1)this.cancelOrbitTransition()}
-    if(this.coverMotion&&this.coverMotion.to!==openingTarget&&Math.abs(this.open-openingTarget)<=.0001)this.coverMotion=null
-    if(this.coverMotion?.to!==openingTarget&&Math.abs(this.open-openingTarget)>.0001){this.coverMotion={from:this.open,to:openingTarget,elapsed:0};if(openingTarget===180){this.dropElapsed=0;this.openingActive=true}}
-    if(this.reduced.matches){this.open=openingTarget;this.coverMotion=null;this.dropElapsed=2000;this.openingActive=false}else if(this.coverMotion){this.coverMotion.elapsed+=dt*1000;const a=coverProgress(this.coverMotion.from,this.coverMotion.to,this.coverMotion.elapsed);this.open=a.angle;if(a.done)this.coverMotion=null}
+    if(this.coverMotion&&this.coverMotion.to!==openingTarget&&Math.abs(this.open-openingTarget)<=.0001){
+      // A second click can reverse the approach before the cover lifts.
+      this.coverMotion=openingTarget===0&&this.travel>0
+        ?{from:0,to:0,elapsed:PRESS_SCENE.closeMs-2*PRESS_SCENE.openDelayMs,startTravel:this.travel,full:true}:null
+      if(!this.coverMotion)this.travel=openingTarget/180
+    }
+    if(this.coverMotion?.to!==openingTarget&&Math.abs(this.open-openingTarget)>.0001){this.coverMotion={from:this.open,to:openingTarget,elapsed:openingTarget===180&&this.open>0?PRESS_SCENE.openDelayMs:0,startTravel:this.travel,full:openingTarget===180||openingTarget===0};if(openingTarget===180){this.dropElapsed=0;this.openingActive=true}}
+    if(this.reduced.matches){
+      this.open=openingTarget;this.travel=openingTarget/180;this.coverMotion=null
+      this.dropElapsed=2000;this.openingActive=false
+    }else if(this.coverMotion){
+      const motion=this.coverMotion
+      motion.elapsed+=dt*1000
+      if(motion.full){
+        const opening=motion.to===180
+        const phase=presentationTime(opening,motion.elapsed)
+        this.open=opening?T.MathUtils.lerp(motion.from,180,phase.cover):motion.from*phase.cover
+        this.travel=opening?T.MathUtils.lerp(motion.startTravel,1,phase.travel):motion.startTravel*phase.travel
+        if(phase.done)this.coverMotion=null
+      }else{
+        const a=coverProgress(motion.from,motion.to,motion.elapsed)
+        this.open=a.angle;this.travel=this.open/180
+        if(a.done)this.coverMotion=null
+      }
+    }
     if(openingTarget===180){if(this.open>=179.5)this.dropElapsed=Math.min(2000,this.dropElapsed+dt*1000)}else {this.dropElapsed=2000;this.openingActive=false}
-    this.book.setOpening(this.open>=179.5&&openingTarget===180?180:this.open);this.book.setDrop(Math.max(0,this.dropElapsed-PRESS_SCENE.openDelayMs));this.applyLight(this.open/180)
+    this.book.beginBatch()
+    this.book.setOpening(this.open>=179.5&&openingTarget===180?180:this.open);this.book.setDrop(this.dropElapsed);this.applyLight(this.open/180)
     const target=nextLeaf(0,this.config.pageIndex,leafCount(this.config))
-    const drop=this.openingActive&&this.open>=179.5?openingLeaves(this.index,leafCount(this.config),Math.max(0,this.dropElapsed-PRESS_SCENE.openDelayMs)):[]
-    if(this.openingActive&&this.dropElapsed>=PRESS_SCENE.openDelayMs+OPENING_DROP_MS)this.openingActive=false
-    const ready=this.open>=179.5&&!this.openingActive
+    const drop=this.openingActive?openingLeaves(this.index,leafCount(this.config),this.dropElapsed,this.open):[]
+    if(this.openingActive&&this.dropElapsed>=Math.max(OPENING_DROP_MS,PRESS_SCENE.openDelayMs))this.openingActive=false
+    const ready=openingTarget===180&&this.open>=179.5&&!this.openingActive
     if(this.config.opening<READ_ANGLE||this.reduced.matches){this.turn=null;this.followers=[];this.dragging=false;this.releaseGoal=null;this.index=target}
     else if(ready){
       if(this.turn?.preview&&this.index!==target){const d=target>this.index?1:-1;if(this.turn.direction===d)this.turn.preview=false;else this.turn=null;this.hovered=false}
@@ -204,30 +305,77 @@ export class BookRuntime {
             a.velocity=a.progress===step.progress?step.velocity:Math.min(step.velocity,all[i-1].velocity)
             a.renderProgress=followRender(a.renderProgress,a.progress,dt)
             if(i)a.renderProgress=orderedProgress(all[i-1].renderProgress,a.renderProgress)
-            const aim=curlTarget('settle',a.progress,a.grabU,this.config.pageCorner)
-            a.curlAmount+=(aim-a.curlAmount)*(1-Math.pow(.9,dt*60))
+            // Returning a cancelled sheet should unwind its existing curl.
+            const aim=goal===0?0:curlTarget('settle',a.progress,a.grabU,this.config.pageCorner)
+            const retention=(goal===0||a.progress>.9) ? .65 : .9
+            a.curlAmount+=(aim-a.curlAmount)*(1-Math.pow(retention,dt*60))
             // Keep the active leaf until its render angle has caught up.
-            if(step.settled&&Math.abs(a.renderProgress-a.progress)<.002&&a.progress===step.progress){a.renderProgress=i?orderedProgress(all[i-1].renderProgress,a.progress):a.progress;if(a.renderProgress===a.progress)a.curlAmount=0}
+            if(step.settled&&Math.abs(a.renderProgress-a.progress)<.002&&a.progress===step.progress){a.renderProgress=i?orderedProgress(all[i-1].renderProgress,a.progress):a.progress;if(a.renderProgress===a.progress&&a.curlAmount<.01)a.curlAmount=0}
           }
           if(Math.abs(t.progress-goal)<1e-8&&Math.abs(t.renderProgress-goal)<1e-8){
-            if(goal===1){this.index=nextLeaf(this.index,t.direction*(t.span??1),leafCount(this.config));this.turn=this.followers.shift()??null;this.releaseGoal=null}else if(all.every(a=>a.progress<.002&&a.renderProgress<.002)){this.turn=null;this.followers=[];this.releaseGoal=null}
+            if(goal===1&&t.curlAmount===0){this.index=nextLeaf(this.index,t.direction*(t.span??1),leafCount(this.config));this.turn=this.followers.shift()??null;this.releaseGoal=null}else if(goal===0&&all.every(a=>a.progress<.002&&a.renderProgress<.002&&a.curlAmount===0)){this.turn=null;this.followers=[];this.releaseGoal=null}
           }
         }
       }
     }
     const active=this.turn?[this.turn,...this.followers]:[]
-    const display=drop.length?drop:active.filter(t=>!t.chunkMotion||t.chunkMotion.visible).map(t=>({direction:t.direction,progress:t.renderProgress,grip:t.grip,velocity:t.velocity,curlAmount:t.curlAmount,grabU:t.grabU,span:t.span,chunkGesture:t.chunkGesture,chunkLift:t.chunkMotion?.lift,handoffCurl:t.chunkMotion?.handoff?t.chunkMotion.handoffCurl:undefined}))
+    const single=active.length===1&&this.turn&&!this.turn.preview&&!this.turn.span?this.turn:null
+    const tipAngle=single?dragTipAngle(single,this.dragging,this.releaseGoal??(target===this.index?0:1),dt):0
+    const display=drop.length?drop:active.filter(t=>!t.chunkMotion||t.chunkMotion.visible).map(t=>({direction:t.direction,progress:t.renderProgress,tipAngle,grip:t.grip,velocity:t.velocity,curlAmount:t.curlAmount,grabU:t.grabU,span:t.span,chunkGesture:t.chunkGesture,chunkLift:t.chunkMotion?.lift,handoffCurl:t.chunkMotion?.handoff?t.chunkMotion.handoffCurl:undefined}))
     if(display.length||this.settledIndex!==this.index){this.book.setReading(this.index,display);this.settledIndex=display.length?-1:this.index}
+    this.book.endBatch()
     this.peakActive=Math.max(this.peakActive,active.filter(a=>!a.preview).length)
     this.peakChunk=Math.max(this.peakChunk,this.turn?.span??0);this.host.dataset.peakChunkLeaves=String(this.peakChunk);this.host.dataset.chunkLeaves=String(this.turn?.span??0);this.host.dataset.chunkPhase=this.turn?.chunkMotion?.phase??'idle';this.host.dataset.chunkHandoff=String(!!this.turn?.chunkMotion?.handoff&&!!this.turn?.chunkMotion?.visible);this.host.dataset.chunkLift=String(this.turn?.chunkMotion?.lift??0);this.host.dataset.textureWarmCount=String(this.warmedTextures);this.host.dataset.chunkLandedFrames=String(this.turn?.chunkMotion?.landedFrames??0);this.host.dataset.openingLeaves=String(drop.length);this.host.dataset.stackGeometry='layered';this.host.dataset.groupDrag=String(this.groupDrag);this.host.dataset.regrab=String(this.regrab);this.host.dataset.pageGpu='chain-texture';this.host.dataset.activeLeaves=String(active.length);this.host.dataset.peakActiveLeaves=String(this.peakActive)
     this.host.dataset.hoverCurl=String(this.turn?.preview?this.turn.curlAmount:0)
     this.host.dataset.pageProgress=String(this.turn?.progress??0);this.host.dataset.pageTarget=String(target);this.host.dataset.pageIndex=String(this.index);if(this.reportedIndex!==this.index){this.reportedIndex=this.index;this.onPageIndex?.(this.index)}this.host.dataset.pageTurn=this.turn?(this.turn.preview?'preview':'active'):'idle';this.host.dataset.pageReady=String(ready)
 
-    const previousPose=this.readPose;this.readPose=easeTurn(clamp01(this.open/180));if(this.readPose>0||previousPose>0)this.book.root.rotation.set(T.MathUtils.degToRad(this.config.pitch+READING_POSE_ADAPTER.pitchOffset*this.readPose),T.MathUtils.degToRad(this.config.yaw+READING_POSE_ADAPTER.yawOffset*this.readPose),0)
-    this.book.root.position.set(this.config.width/200*this.readPose,0,0).applyEuler(this.book.root.rotation)
-    this.floor.visible=this.readPose<.5;this.scene.environmentIntensity=1-.8*this.readPose
+    const previousPose=this.readPose
+    this.readPose=easeTurn(clamp01(this.open/180))
+    const shot=presentationPose(this.open,this.travel,this.host.clientWidth<640)
+    const auto=this.perspectiveView&&!this.orbitReading
+    // Preserve the fitted frame during a gesture. On a desktop, reserve
+    // part of the reference pitch travel for the editor's two toolbars.
+    const canFollow=auto&&ready&&this.readingBounds&&this.host.clientWidth>=640&&
+      !this.reduced.matches&&this.readingView.zoom===1&&!this.cameraPan&&
+      !this.dragging&&(!this.turn||this.turn.preview)
+    const pitchGoal=canFollow?this.pitchTarget*.5:0
+    this.pitchFollow+=(pitchGoal-this.pitchFollow)*(1-Math.exp(-6*dt))
+    if(!ready||!this.readingBounds||!auto||this.reduced.matches||Math.abs(this.pitchFollow-pitchGoal)<.01)this.pitchFollow=canFollow?pitchGoal:0
+    if(this.readPose>0||previousPose>0){
+      this.book.root.rotation.set(T.MathUtils.degToRad(this.config.pitch+READING_POSE_ADAPTER.pitchOffset*this.readPose+(auto?shot.pitchCorrection:0)+this.pitchFollow),T.MathUtils.degToRad(this.config.yaw+READING_POSE_ADAPTER.yawOffset*this.readPose),0)
+    }
+    this.book.root.rotation.z=auto?shot.roll:0
+    if(import.meta.env.DEV){
+      this.host.dataset.presentationPhase=this.coverMotion?(this.open===0?'travel':'cover'):this.openingActive?'drop':ready?'read':'rest'
+      this.host.dataset.readPitch=String(this.pitchFollow)
+    }
+    this.book.root.position.set(this.config.width/100*(auto?shot.x:.5*this.readPose),auto?shot.y*this.config.height/100:0,0).applyEuler(this.book.root.rotation)
+    if(auto&&this.presentationAuto){
+      const radius=this.fittedDistance*(1+.35*this.readPose)
+      const scale=this.presentationScale()
+      this.camera.position.setFromSphericalCoords(radius/(1+(scale-1)*shot.approach),Math.PI/2-shot.elevation,shot.azimuth)
+      this.camera.lookAt(this.controls.target)
+    }
+    this.floor.visible=!auto&&!this.quality.lite&&this.readPose<.5
+    this.contact.material.opacity=this.quality.lite?.40-.14*this.readPose:.31-.04*this.readPose
+    if(auto){
+      this.contact.quaternion.copy(this.camera.quaternion)
+      this.contact.position.set(0,-this.config.height/200-.07,-this.config.thickness/200-.12).applyQuaternion(this.camera.quaternion)
+      this.contact.scale.set(this.config.width/100*(1.6+1.1*this.readPose),this.config.height/100*.24,1)
+    }else{
+      this.contact.rotation.set(-Math.PI/2,0,0)
+      this.contact.position.set(this.config.width/100*.05,-this.config.height/200-.216,-this.config.height/100*.03)
+      this.contact.scale.set(this.config.width/100*1.9,this.config.height/100*1.5,1)
+    }
+    this.scene.environmentIntensity=1-.8*this.readPose
+    this.renderer.toneMappingExposure=.88+.48*this.readPose
     if(this.meshProbeMode==='4'&&(display.length||this.coverMotion)&&now-this.meshProbeAt>=500){this.meshProbeAt=now;this.host.dataset.triangleCorrection=JSON.stringify(this.book.resolveTriangleContacts())}
-    this.updateReadingCamera(dt,ready)
+    const spreadCamera=openingTarget===180&&this.open>=179.5
+    this.updateReadingCamera(dt,spreadCamera)
+    if(!spreadCamera&&auto&&this.presentationAuto){
+      this.camera.zoom=1+.35*this.readPose
+      this.camera.updateProjectionMatrix()
+    }
     const shown=this.transitionCamera(dt);this.perf?.beginGpu();this.renderer.render(this.scene,shown);this.perf?.endGpu();if(this.book.handoffVisible())this.renderedHandoffFrames++;this.host.dataset.renderedHandoffFrames=String(this.renderedHandoffFrames);this.drawing=false
     if(ready){const rect=this.renderer.domElement.getBoundingClientRect(),project=(v:T.Vector3|null)=>{if(!v)return '';const p=v.project(this.camera);return JSON.stringify([rect.left+(p.x+1)*rect.width/2,rect.top+(1-p.y)*rect.height/2])};this.host.dataset.rightPick=project(this.book.readingPickPoint());this.host.dataset.activePick=this.turn&&!this.turn.preview?project(this.book.activePickPoint()):'';if(import.meta.env.DEV&&!this.turn&&!this.orbitReading&&!this.orbitMoving&&!this.cameraMoving&&!this.cameraPan&&this.touchMode==='idle'&&this.dropElapsed>=2000){const key=[this.index,rect.width,rect.height,this.config.pitch,this.config.yaw,this.camera.position.toArray().join(','),this.camera.quaternion.toArray().join(','),this.readingView.zoom,this.readingView.x,this.readingView.y,this.config.pageCount,this.open,this.dropElapsed].join(':');if(key!==this.groupProbeKey){this.host.dataset.groupProbePasses=String(++this.probePasses);this.groupProbeKey=key;this.groupProbe='';this.largeGroupProbe='';const canLarge=leafCount(this.config)-this.index>6;for(const point of this.book.groupPickCandidates(1)){const json=project(point),[x,y]=JSON.parse(json) as [number,number];const group=this.findGroup(x,y);if(group){if(!this.groupProbe)this.groupProbe=json;if(group.group>6)this.largeGroupProbe=json;if(!canLarge||this.largeGroupProbe)break}}}this.host.dataset.groupPick=this.groupProbe;this.host.dataset.largeGroupPick=this.largeGroupProbe}}
     if(this.collisionEnabled&&display.length){this.openingPeak=Math.max(this.openingPeak,drop.length);const sample=this.book.collisionSample();this.collisionPeak=Math.max(this.collisionPeak,sample.crossings);this.collisionPairs+=sample.pairs;this.host.dataset.collision=JSON.stringify({...sample,peak:this.collisionPeak,openingPeak:this.openingPeak,pairsTotal:this.collisionPairs,frames:++this.collisionSamples})}
@@ -241,19 +389,34 @@ export class BookRuntime {
       this.contactWorker.request(()=>this.book.workerContactSnapshot())
     }
     this.perf?.finish()
-    if(this.modeTransition||this.orbitTransition||this.orbitMoving||this.cameraMoving||this.coverMotion||openingTarget===180&&this.dropElapsed<2000||this.index!==target||!!this.turn&&(!this.turn.preview||!this.hovered||Math.abs(this.turn.curlAmount-curlTarget('hover',0,this.turn.grabU,this.config.pageCorner*this.config.pageHover))>.01))this.frame=requestAnimationFrame(this.draw)
+    if(this.pitchFollow!==pitchGoal||this.modeTransition||this.orbitTransition||this.orbitMoving||this.cameraMoving||this.coverMotion||openingTarget===180&&this.dropElapsed<2000||this.index!==target||!!this.turn&&(!this.turn.preview||!this.hovered||Math.abs(this.turn.curlAmount-curlTarget('hover',0,this.turn.grabU,this.config.pageCorner*this.config.pageHover))>.01))this.frame=requestAnimationFrame(this.draw)
   }
   private apply(c:BookConfig){
-    this.scene.background=new T.Color(c.background);this.readLight=-1;this.applyLight(this.open/180)
+    this.backdrop?.dispose();this.backdrop=backdropTexture(c.background);this.scene.background=this.backdrop;this.readLight=-1;this.applyLight(this.open/180)
+    const floorY=-c.height/200-.22
     this.book.root.rotation.set(T.MathUtils.degToRad(c.pitch),T.MathUtils.degToRad(c.yaw),0)
-    this.floor.position.y=-c.height/200-.22;if(c.opening<READ_ANGLE){this.orbitReading=false;this.savedReading=null;this.cancelOrbitTransition()}this.controls.enabled=c.opening>=READ_ANGLE?this.orbitReading:c.interaction!=='hover'
+    this.floor.position.y=floorY
+    this.contact.position.set(c.width/100*.05,floorY+.004,-c.height/100*.03)
+    this.contact.scale.set(c.width/100*1.9,c.height/100*1.5,1);if(c.opening<READ_ANGLE){this.orbitReading=false;this.savedReading=null;this.cancelOrbitTransition()}this.controls.enabled=c.opening>=READ_ANGLE?this.orbitReading:c.interaction!=='hover'
     this.invalidate()
   }
   update(c:BookConfig){
     if(this.releaseGoal!==null&&this.releaseIndex!==null&&c.pageIndex!==this.releaseIndex)this.releaseGoal=null
     const keys=['width','height','thickness','boardThickness','cornerRadius','pageInset','spineStyle'] as const
-    const rebuild=keys.some(k=>this.config[k]!==c[k]);const frameChanged=rebuild||c.pitch!==this.config.pitch||c.yaw!==this.config.yaw||c.opening!==this.config.opening||c.coverFlex!==this.config.coverFlex||c.pageCoupling!==this.config.pageCoupling||c.pageCount!==this.config.pageCount;this.config={...c};if(frameChanged){this.cancelModeTransition();this.savedReading=null;this.cancelOrbitTransition();this.readingBounds=null;this.cameraPan=null;this.touchPoints.clear();this.touchMode='idle';this.touchStart=null;this.touchPinch=null}
-    if(rebuild){this.contactWorker?.reset();delete this.host.dataset.workerCollision;this.solidProbeKey='';this.groupProbeKey='';this.openingActive=false;this.turn=null;this.followers=[];this.dragging=false;this.releaseGoal=null;this.index=nextLeaf(0,c.pageIndex,leafCount(c));this.scene.remove(this.book.root);this.book.dispose();this.book=createBook(c,this.invalidate,this.warmTexture);this.book.setOpening(this.open);this.scene.add(this.book.root)}else this.book.updateAppearance(c)
+    const closing=this.config.opening>=READ_ANGLE&&c.opening<READ_ANGLE
+    const entering=this.config.opening<READ_ANGLE&&c.opening>=READ_ANGLE
+    const rebuild=keys.some(k=>this.config[k]!==c[k]);const frameChanged=rebuild||c.pitch!==this.config.pitch||c.yaw!==this.config.yaw||c.opening!==this.config.opening||c.coverFlex!==this.config.coverFlex||c.pageCoupling!==this.config.pageCoupling||c.pageCount!==this.config.pageCount;this.config={...c};if(frameChanged){this.cancelModeTransition();this.savedReading=null;this.cancelOrbitTransition();this.readingBounds=null;this.cameraPan=null;this.resetPointers()}
+    if(closing||entering)this.pitchTarget=0
+    if(entering&&!this.presentationAuto){
+      const from=this.camera.clone(),target=this.controls.target.clone()
+      this.fit()
+      if(!this.reduced.matches)this.modeTransition={from,target,elapsed:0}
+    }
+    if(closing&&!this.reduced.matches&&!rebuild){
+      this.modeTransition={from:this.camera.clone(),target:this.controls.target.clone(),elapsed:0}
+      this.host.dataset.modeTransition='active'
+    }
+    if(rebuild){this.contactWorker?.reset();delete this.host.dataset.workerCollision;this.solidProbeKey='';this.groupProbeKey='';this.openingActive=false;this.turn=null;this.followers=[];this.dragging=false;this.releaseGoal=null;this.index=nextLeaf(0,c.pageIndex,leafCount(c));this.scene.remove(this.book.root);this.book.dispose();this.book=createBook(c,this.invalidate,this.warmTexture,this.geometryOptions());this.book.setOpening(this.open);this.scene.add(this.book.root)}else this.book.updateAppearance(c)
     if(this.index>leafCount(c)||this.turn&&(this.turn.direction===1?leafCount(c)-this.index:this.index)<(this.turn.span??1)+this.followers.length){this.index=Math.min(this.index,leafCount(c));this.turn=null;this.followers=[];this.dragging=false;this.releaseGoal=null}
     if(c.pageHover<=0)this.hovered=false;this.groupProbeKey='';this.settledIndex=-1;this.apply(c);if(rebuild)this.fit(true)
   }
@@ -261,7 +424,7 @@ export class BookRuntime {
     // A project change is not a page-turn command. Reset transient state
     // before applying the new model, while retaining the WebGL renderer.
     this.turn=null;this.followers=[];this.dragging=false;this.releaseGoal=null;this.regrab=false;this.hovered=false;this.groupDrag=1;this.brakeElapsed=0
-    this.coverMotion=null;this.openingActive=false;this.dropElapsed=2000;this.open=c.opening>=READ_ANGLE?180:c.opening
+    this.pitchTarget=this.pitchFollow=0;this.coverMotion=null;this.openingActive=false;this.dropElapsed=2000;this.open=c.opening>=READ_ANGLE?180:c.opening;this.travel=this.open/180
     this.index=nextLeaf(0,c.pageIndex,leafCount(c));this.settledIndex=-1;this.cameraPan=null;this.groupProbeKey='';this.groupProbe='';this.largeGroupProbe=''
     this.savedReading=null;this.cancelOrbitTransition();this.peakActive=0;this.peakChunk=0;this.renderedHandoffFrames=0;this.orbitReading=false;this.update(c);this.book.setOpening(this.open);this.book.setDrop(2000);this.book.setReading(this.index,[]);this.fit()
     this.invalidate()
@@ -303,19 +466,28 @@ export class BookRuntime {
   }
   clearPageHover(){this.hoverPoint=null;cancelAnimationFrame(this.hoverFrame);this.hoverFrame=0;if(this.turn?.preview){this.hovered=false;this.invalidate()}}
   setReadingOrbit(enabled:boolean,reset=false){
+    this.pitchTarget=0
     const was=this.orbitReading,next=enabled&&this.config.opening>=READ_ANGLE,restored=was&&!next&&!reset&&!!this.savedReading;const previous=(this.modeTransition?this.visualCamera:this.camera).clone(),previousTarget=this.controls.target.clone();this.cancelModeTransition();this.cancelOrbitTransition();this.clearPageHover();this.cameraPan=null
     if(next&&!was){this.savedReading={position:this.camera.position.clone(),target:this.controls.target.clone(),view:{...this.readingTarget},bounds:this.readingBounds?{...this.readingBounds}:null,base:{...this.readBase}};this.orbitReading=true;this.fit(true);this.readAutoFit=false}
     else if(!next){const saved=was&&!reset?this.savedReading:null;this.orbitReading=false;this.fit();if(saved){this.camera.position.copy(saved.position);this.controls.target.copy(saved.target);this.controls.update();this.readingView={...saved.view};this.readingTarget={...saved.view};if(saved.bounds&&saved.bounds.width===this.host.clientWidth&&saved.bounds.height===this.host.clientHeight){this.readingBounds=saved.bounds;this.readBase=saved.base}}this.savedReading=null}
     this.controls.enabled=this.config.opening>=READ_ANGLE?this.orbitReading:this.config.interaction!=='hover';if(was!==next&&!reset&&!this.reduced.matches){this.modeTransition={from:previous,target:previousTarget,elapsed:0};this.host.dataset.modeTransition='active'}this.invalidate();return restored
   }
-  fit(preserveDirection=false){this.cancelModeTransition();this.cancelOrbitTransition();const direction=preserveDirection?this.camera.position.clone().sub(this.controls.target).normalize():new T.Vector3(0,.04,1).normalize();const damping=this.controls.enableDamping;this.controls.enableDamping=false;this.controls.update();this.readAutoFit=true;this.resetReadingCamera();const radius=Math.hypot(this.config.width/100,this.config.height/200,this.config.thickness/100);const half=T.MathUtils.degToRad(this.camera.fov/2);const limiting=Math.min(half,Math.atan(Math.tan(half)*this.camera.aspect));const distance=radius/Math.sin(Math.max(.06,limiting))*PRESS_SCENE.spreadSlack/PRESS_SCENE.fitFraction;this.controls.maxDistance=Math.max(15,distance*2);this.controls.minDistance=Math.max(.3,radius*.85);this.controls.maxTargetRadius=radius*1.5;this.camera.position.copy(direction.multiplyScalar(distance));this.controls.target.set(0,0,0);this.controls.cursor.copy(this.controls.target);this.host.dataset.fitDistance=String(distance);this.controls.update();this.controls.enableDamping=damping;this.invalidate()}
+  fit(preserveDirection=false){if(!preserveDirection)this.presentationAuto=this.perspectiveView=true;this.cancelModeTransition();this.cancelOrbitTransition();const direction=preserveDirection?this.camera.position.clone().sub(this.controls.target).normalize():new T.Vector3(0,.04,1).normalize();const damping=this.controls.enableDamping;this.controls.enableDamping=false;this.controls.update();this.readAutoFit=true;this.resetReadingCamera();const radius=Math.hypot(this.config.width/100,this.config.height/200,this.config.thickness/100);const half=T.MathUtils.degToRad(this.camera.fov/2);const limiting=Math.min(half,Math.atan(Math.tan(half)*this.camera.aspect));const distance=radius/Math.sin(Math.max(.06,limiting))*PRESS_SCENE.spreadSlack/PRESS_SCENE.fitFraction;this.fittedDistance=distance;this.controls.maxDistance=Math.max(15,distance*2);this.controls.minDistance=Math.max(.3,radius*.85);this.controls.maxTargetRadius=radius*1.5;this.camera.position.copy(direction.multiplyScalar(distance));this.controls.target.set(0,0,0);this.controls.cursor.copy(this.controls.target);this.host.dataset.fitDistance=String(distance);this.controls.update();this.controls.enableDamping=damping;this.invalidate()}
   setView(view:'front'|'back'|'side'|'spine'|'top'|'perspective'){
-    const animated=this.orbitReading&&!this.reduced.matches;const previous=this.camera.position.clone().sub(this.controls.target);this.fit();const d=this.camera.position.distanceTo(this.controls.target);const dir=view==='perspective'?new T.Vector3(0,.04,1):new T.Vector3(view==='side'?1:view==='spine'?-1:0,view==='top'?1:0,view==='front'?1:view==='back'?-1:.0001).applyEuler(this.book.root.rotation);dir.normalize();this.readAutoFit=!this.orbitReading
+    const animated=this.orbitReading&&!this.reduced.matches;const previous=this.camera.position.clone().sub(this.controls.target);this.fit();this.presentationAuto=this.perspectiveView=view==="perspective";if(!this.perspectiveView)this.book.root.rotation.z=0;const d=this.camera.position.distanceTo(this.controls.target);const dir=view==='perspective'?new T.Vector3(0,.04,1):new T.Vector3(view==='side'?1:view==='spine'?-1:0,view==='top'?1:0,view==='front'?1:view==='back'?-1:.0001).applyEuler(this.book.root.rotation);dir.normalize();this.readAutoFit=!this.orbitReading
     if(animated&&previous.lengthSq()>1e-8){this.camera.position.copy(this.controls.target).add(previous);this.controls.update();this.orbitTransition={from:previous,to:dir.multiplyScalar(d),elapsed:0};this.host.dataset.orbitTransition='active'}else{this.camera.position.copy(this.controls.target).add(dir.multiplyScalar(d));this.controls.update()}
     this.invalidate()
   }
+  private presentationScale(){
+    const c=this.config,w=c.width/100,h=c.height/100,d=c.thickness/100
+    const half=Math.tan(T.MathUtils.degToRad(this.camera.fov/2))
+    const fitHeight=(h+w*.2+d*.3)/Math.max(.5,Math.min(.78,1-150/Math.max(1,this.host.clientHeight)))
+    const fitWidth=(w+h*.22+d*.55)/(.9*this.camera.aspect)
+    const distance=Math.max(fitWidth,fitHeight)/(2*half)+.35*(d+w)
+    return Math.max(1,this.fittedDistance/distance)
+  }
   private resetReadingCamera(){
-    this.readingView=initialReadingView();this.readingTarget=initialReadingView();this.readingVelocity={zoom:0,x:0,y:0};this.readingBounds=null;this.cameraMoving=false;this.touchPoints.clear();this.touchMode='idle';this.touchStart=null;this.touchPinch=null
+    this.readingView=initialReadingView();this.readingTarget=initialReadingView();this.readingVelocity={zoom:0,x:0,y:0};this.readingBounds=null;this.cameraMoving=false;this.resetPointers()
     this.readBase={zoom:1,x:0,y:0};this.camera.zoom=1;this.camera.clearViewOffset();this.camera.updateProjectionMatrix()
   }
   private updateReadingCamera(dt:number,ready:boolean){
@@ -349,8 +521,10 @@ export class BookRuntime {
       this.host.dataset.readFrame=JSON.stringify({revision:++this.readFrameRevision,zoom:frame.zoom,widthRatio:(frame.stableBounds.right-frame.stableBounds.left)/w,heightRatio:(frame.stableBounds.bottom-frame.stableBounds.top)/h,viewport:[w,h],bounds:frame.bounds,stableBounds:frame.stableBounds,motionBounds:frame.motionBounds,chrome})
     }
     if(!this.cameraPan&&this.touchMode!=='pinch'&&this.touchMode!=='pan'&&this.touchMode!=='hold'){if(this.reduced.matches){this.readingView={...this.readingTarget};this.cameraMoving=false}else this.cameraMoving=!springReading(this.readingView,this.readingVelocity,this.readingTarget,dt)}
-    this.camera.zoom=this.readBase.zoom*this.readingView.zoom
-    const x=this.readBase.x*this.readingView.zoom+this.readingView.x,y=this.readBase.y*this.readingView.zoom+this.readingView.y
+    // Blend projection and framing together while the last leaves settle.
+    const blend=this.openingActive?easeTurn(clamp01(this.dropElapsed/250)):1
+    this.camera.zoom=T.MathUtils.lerp(this.presentationAuto?1.35:1,this.readBase.zoom*this.readingView.zoom,blend)
+    const x=(this.readBase.x*this.readingView.zoom+this.readingView.x)*blend,y=(this.readBase.y*this.readingView.zoom+this.readingView.y)*blend
     if(x||y)this.camera.setViewOffset(w,h,-x,-y,w,h)
     else this.camera.clearViewOffset()
     this.camera.updateProjectionMatrix()
@@ -412,14 +586,19 @@ export class BookRuntime {
     const dx=x-p.x,dy=y-p.y
     if(this.touchMode==='pending'){
       if(Math.hypot(dx,dy)<PRESS_SCENE.readDragSlopPx)return
-      const direction:1|-1=dx<0?1:-1
-      const hit=Math.abs(dx)>=Math.abs(dy)&&touchPageAllowed(bounds,this.readingView,direction)?this.pageHit(p.x,p.y,true):null
-      if(hit&&hit.direction===direction&&this.beginPageDrag(hit.direction,hit.grip,hit.edge,hit.group,hit.regrab)){
-        this.touchMode='page';p.direction=hit.direction;p.progress=hit.progress
+      const hit=this.pageHit(p.x,p.y,true)
+      const axis=hit&&dragAxis(hit)
+      const along=axis?dx*axis.dx+dy*axis.dy:0
+      const across=axis?dy*axis.dx-dx*axis.dy:0
+      if(hit&&axis&&Math.abs(along)>=Math.abs(across)&&(hit.regrab||along>0)&&
+         touchPageAllowed(bounds,this.readingView,hit.direction)&&this.beginPageDrag(hit.direction,hit.grip,hit.edge,hit.group,hit.regrab)){
+        this.touchMode='page';p.axis=axis;p.progress=hit.progress
       }else{this.touchMode='pan';p.view={...this.readingView};this.readingTarget={...this.readingView};this.cameraMoving=false;this.readingVelocity={zoom:0,x:0,y:0}}
     }
-    if(this.touchMode==='page'&&p.direction){
-      p.distance=-dx*p.direction;this.dragPage(clamp01((p.progress??0)+referenceDragProgress(p.distance,bounds.width,true)))
+    if(this.touchMode==='page'&&p.axis){
+      const motion=projectedDrag(dx,dy,p.axis.dx,p.axis.dy,p.axis.distance)
+      p.distance=motion.distance
+      this.dragPage(clamp01((p.progress??0)+motion.progress))
     }else if(this.touchMode==='pan'){
       const lim=panLimits(bounds,p.view.zoom)
       this.readingView={zoom:p.view.zoom,x:rubber(p.view.x+dx,lim.minX,lim.maxX,bounds.width,PRESS_SCENE.panRubber),y:rubber(p.view.y+dy,lim.minY,lim.maxY,bounds.height,PRESS_SCENE.panRubber)}
@@ -468,8 +647,8 @@ export class BookRuntime {
     this.cancelModeTransition();
     if(this.contextLost)throw Error('图形上下文已丢失，请恢复预览后再导出');const old=this.renderer.getPixelRatio(),w=this.host.clientWidth,h=this.host.clientHeight
     if(!w||!h)throw Error('预览区域不可用');const longest=Math.max(w,h),ratio=longEdge!==undefined&&Number.isFinite(longEdge)?Math.max(256,Math.min(4096,Math.round(longEdge)))/longest:Math.min(old*Math.max(1,Math.min(2,scale)),4096/longest);
-    const background=this.scene.background,floorVisible=this.floor.visible;
-    try{if(transparent){this.scene.background=null;this.floor.visible=false}this.renderer.setPixelRatio(ratio);this.renderer.setSize(w,h,false);this.renderer.render(this.scene,this.camera);const png=this.renderer.domElement.toDataURL('image/png');if(!png.startsWith('data:image/png;base64,'))throw Error('PNG 导出失败');return png}finally{this.scene.background=background;this.floor.visible=floorVisible;this.renderer.setPixelRatio(old);this.renderer.setSize(w,h,false);this.invalidate()}
+    const background=this.scene.background,floorVisible=this.floor.visible,contactVisible=this.contact.visible;
+    try{if(transparent){this.scene.background=null;this.floor.visible=false;this.contact.visible=false}this.renderer.setPixelRatio(ratio);this.renderer.setSize(w,h,false);this.renderer.render(this.scene,this.camera);const png=this.renderer.domElement.toDataURL('image/png');if(!png.startsWith('data:image/png;base64,'))throw Error('PNG 导出失败');return png}finally{this.scene.background=background;this.floor.visible=floorVisible;this.contact.visible=contactVisible;this.renderer.setPixelRatio(old);this.renderer.setSize(w,h,false);this.invalidate()}
   }
-  dispose(){this.disposed=true;this.contactWorker?.dispose();this.perf?.dispose();cancelAnimationFrame(this.frame);cancelAnimationFrame(this.hoverFrame);this.renderer.domElement.removeEventListener('webglcontextlost',this.contextLostHandler);this.renderer.domElement.removeEventListener('webglcontextrestored',this.contextRestoredHandler);this.resize.disconnect();this.host.removeEventListener('wheel',this.readWheel);this.host.removeEventListener('pointerdown',this.readPanStart,true);this.host.removeEventListener('pointermove',this.readPanMove,true);this.host.removeEventListener('pointerup',this.readPanEnd,true);this.host.removeEventListener('pointercancel',this.readPanEnd,true);this.host.removeEventListener('lostpointercapture',this.readPanEnd,true);this.controls.dispose();this.renderer.domElement.removeEventListener('pointermove',this.hover);this.renderer.domElement.removeEventListener('pointerleave',this.leave);this.book.dispose();this.floor.geometry.dispose();this.floor.material.dispose();this.light.shadow.dispose();this.environment.dispose();this.renderer.dispose();this.renderer.domElement.remove()}
+  dispose(){this.disposed=true;this.contactWorker?.dispose();this.perf?.dispose();cancelAnimationFrame(this.frame);cancelAnimationFrame(this.hoverFrame);this.renderer.domElement.removeEventListener('webglcontextlost',this.contextLostHandler);this.renderer.domElement.removeEventListener('webglcontextrestored',this.contextRestoredHandler);this.resize.disconnect();this.host.removeEventListener('wheel',this.readWheel);this.host.removeEventListener('pointerdown',this.readPanStart,true);this.host.removeEventListener('pointermove',this.readPanMove,true);this.host.removeEventListener('pointerup',this.readPanEnd,true);this.host.removeEventListener('pointercancel',this.readPanEnd,true);this.host.removeEventListener('lostpointercapture',this.readPanEnd,true);this.controls.dispose();this.renderer.domElement.removeEventListener('pointermove',this.hover);this.renderer.domElement.removeEventListener('pointerleave',this.leave);this.book.dispose();this.floor.geometry.dispose();this.floor.material.dispose();this.contact.geometry.dispose();this.contact.material.dispose();this.contactMap.dispose();this.backdrop?.dispose();this.backdrop=null;this.light.shadow.dispose();this.environment.dispose();this.renderer.dispose();this.renderer.domElement.remove()}
 }

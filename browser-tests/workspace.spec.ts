@@ -4,7 +4,7 @@ import {readFile} from 'node:fs/promises'
 const json=(config:Record<string,unknown>)=>({name:'test.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({version:1,...config}))})
 const input=(page:Page)=>page.locator('input[type=file][accept=".json,application/json"]')
 const projectTab=async(page:Page)=>{await page.locator('.left').getByRole('button',{name:'项目',exact:false}).click()}
-const ready=async(page:Page)=>{await page.goto('/');await expect(page.locator('main')).toHaveAttribute('aria-busy','false',{timeout:15000});await expect(page.locator('.project')).toContainText('已保存',{timeout:15000});await expect(page.locator('.canvas-host canvas')).toBeVisible({timeout:15000})}
+const ready=async(page:Page)=>{await page.goto('/?legacy');await expect(page.locator('main')).toHaveAttribute('aria-busy','false',{timeout:15000});await expect(page.locator('.project')).toContainText('已保存',{timeout:15000});await expect(page.locator('.canvas-host canvas')).toBeVisible({timeout:15000})}
 const status=(page:Page)=>page.locator('footer [role=status]')
 const host=(page:Page)=>page.locator('.canvas-host')
 async function gateFileText(page:Page){await page.addInitScript(()=>{const original=File.prototype.text;const w=window as Window&{releaseImport?:()=>void;importStarted?:boolean};File.prototype.text=async function(){if(this.name==='test.json'){w.importStarted=true;await new Promise<void>(resolve=>{w.releaseImport=resolve})}return original.call(this)}})}

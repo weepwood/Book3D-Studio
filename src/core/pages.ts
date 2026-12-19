@@ -29,8 +29,8 @@ export function curlPoint(u:number,v:number,p:number,width:number,height:number,
   const twist=envelope*corner*grip*v*u*u*width*.018
   return [x,v*height+twist,z+lift] as const
 }
-export function createCurlGeometry(w:number,h:number){
-  const g=new T.PlaneGeometry(w,h,48,18)
+export function createCurlGeometry(w:number,h:number,segU=48,segV=18){
+  const g=new T.PlaneGeometry(w,h,segU,segV)
   return g
 }
 export function deformPage(g:T.BufferGeometry,w:number,h:number,p:number,curl:number,grip=0,_corner=0,_velocity=0,amount=0,grabU=1){
@@ -45,20 +45,40 @@ const passages=[
   ['03','Small experiments','Build a small thing. Observe what happens. Keep what works and change what does not. The next attempt begins with what the last one taught us.'],
   ['04','A slower rhythm','Some things reward patience. A page, a conversation, a careful observation: each makes time for a different kind of understanding.']
 ]
-function pageTexture(c:BookConfig,index:number,flip:boolean,invalidate:()=>void){
-  const canvas=document.createElement('canvas');canvas.width=640;canvas.height=Math.round(640*c.height/c.width)
+let grainTile:HTMLCanvasElement|null=null
+// Deterministic paper fibre tile baked into the page texture. It gives the
+// page a tactile surface even without the per-pixel shader grain (lite mode)
+// and avoids shimmering between software/hardware renderers.
+function paperGrainPattern(ctx:CanvasRenderingContext2D){
+  if(!grainTile){
+    const size=160,el=document.createElement('canvas');el.width=el.height=size
+    const g=el.getContext('2d')!,image=g.createImageData(size,size),data=image.data
+    let seed=0x9e3779b9
+    for(let i=0;i<size*size;i++){
+      seed=(Math.imul(seed,1664525)+1013904223)>>>0
+      const v=seed/4294967296,dark=v<.5
+      data[i*4]=dark?58:255;data[i*4+1]=dark?52:252;data[i*4+2]=dark?42:244
+      data[i*4+3]=dark?(v*2)*.075*255:((v-.5)*2)*.06*255
+    }
+    g.putImageData(image,0,0);grainTile=el
+  }
+  return ctx.createPattern(grainTile,'repeat')!
+}
+export function pageTexture(c:BookConfig,index:number,flip:boolean,invalidate:()=>void,width=960){
+  const canvas=document.createElement('canvas');canvas.width=width;canvas.height=Math.round(width*c.height/c.width)
   const ctx=canvas.getContext('2d')!;ctx.fillStyle=index<0?c.coverColor:c.paperColor;ctx.fillRect(0,0,canvas.width,canvas.height)
-  const w=canvas.width,h=canvas.height
+  const w=canvas.width,h=canvas.height,s=w/640,px=(n:number)=>n*s
+  if(index>=0){ctx.save();ctx.fillStyle=paperGrainPattern(ctx);ctx.fillRect(0,0,w,h);ctx.restore()}
   if(index>=0&&index<c.pageCount){
     const [chapter,title,text]=passages[Math.floor(index/2)%passages.length]
-    ctx.fillStyle='#38372e';ctx.font='18px serif';ctx.fillText('FIELD NOTES  /  '+chapter,48,65)
-    ctx.strokeStyle='#a6a18e';ctx.beginPath();ctx.moveTo(48,84);ctx.lineTo(w-48,84);ctx.stroke()
-    ctx.font='38px Georgia';ctx.fillText(index===0?c.title:title,48,h*.23,w-96)
-    ctx.font='24px Georgia';let y=h*.34
-    for(let paragraph=0;paragraph<2;paragraph++){let line='';for(const word of text.split(' ')){const next=line?line+' '+word:word;if(ctx.measureText(next).width>w-96){if(y>h-90)break;ctx.fillText(line,48,y);y+=34;line=word}else line=next}if(line&&y<=h-90){ctx.fillText(line,48,y);y+=34}y+=24;if(y>h*.77)break}
-    ctx.font='18px serif';ctx.textAlign='center';ctx.fillText(String(index+1),w/2,h-42)
+    ctx.fillStyle='#38372e';ctx.font=px(18)+'px serif';ctx.fillText('FIELD NOTES  /  '+chapter,px(48),px(65))
+    ctx.strokeStyle='#a6a18e';ctx.beginPath();ctx.moveTo(px(48),px(84));ctx.lineTo(w-px(48),px(84));ctx.stroke()
+    ctx.font=px(38)+'px Georgia';ctx.fillText(index===0?c.title:title,px(48),h*.23,w-px(96))
+    ctx.font=px(24)+'px Georgia';let y=h*.34
+    for(let paragraph=0;paragraph<2;paragraph++){let line='';for(const word of text.split(' ')){const next=line?line+' '+word:word;if(ctx.measureText(next).width>w-px(96)){if(y>h-px(90))break;ctx.fillText(line,px(48),y);y+=px(34);line=word}else line=next}if(line&&y<=h-px(90)){ctx.fillText(line,px(48),y);y+=px(34)}y+=px(24);if(y>h*.77)break}
+    ctx.font=px(18)+'px serif';ctx.textAlign='center';ctx.fillText(String(index+1),w/2,h-px(42))
   }
-  const texture=new T.CanvasTexture(canvas);texture.colorSpace=T.SRGBColorSpace;texture.anisotropy=4
+  const texture=new T.CanvasTexture(canvas);texture.colorSpace=T.SRGBColorSpace;texture.anisotropy=8
   if(flip){texture.repeat.x=-1;texture.offset.x=1}
   const own=canvas.cloneNode() as HTMLCanvasElement;own.getContext('2d')!.drawImage(canvas,0,0)
   let reverse:HTMLCanvasElement|null=null
@@ -69,20 +89,20 @@ function pageTexture(c:BookConfig,index:number,flip:boolean,invalidate:()=>void)
   if(c.pageImages[index])load(c.pageImages[index],im=>{paint(own,im,c.paperColor);redraw()})
   const opposite=index%2===0?index+1:index-1
   if(index>=0&&index<c.pageCount&&opposite>=0&&opposite<c.pageCount&&c.pageBleed>0){
-    reverse=canvas.cloneNode() as HTMLCanvasElement;const g=reverse.getContext('2d')!;g.fillStyle='#ffffff';g.fillRect(0,0,w,h);g.fillStyle='#302e28';g.font='24px Georgia';const text=passages[Math.floor(opposite/2)%passages.length][2];let line='',y=h*.34;for(const word of (text+' '+text).split(' ')){const next=line?line+' '+word:word;if(g.measureText(next).width>w-96){if(y>h-90)break;g.fillText(line,48,y);y+=34;line=word}else line=next}if(line&&y<=h-90)g.fillText(line,48,y);redraw();if(c.pageImages[opposite])load(c.pageImages[opposite],im=>{if(reverse){paint(reverse,im,'#ffffff');redraw()}})
+    reverse=canvas.cloneNode() as HTMLCanvasElement;const g=reverse.getContext('2d')!,fs=px(24),gap=px(34),mx=px(48);g.fillStyle='#ffffff';g.fillRect(0,0,w,h);g.fillStyle='#302e28';g.font=fs+'px Georgia';const text=passages[Math.floor(opposite/2)%passages.length][2];let line='',y=h*.34;for(const word of (text+' '+text).split(' ')){const next=line?line+' '+word:word;if(g.measureText(next).width>w-px(96)){if(y>h-px(90))break;g.fillText(line,mx,y);y+=gap;line=word}else line=next}if(line&&y<=h-px(90))g.fillText(line,mx,y);redraw();if(c.pageImages[opposite])load(c.pageImages[opposite],im=>{if(reverse){paint(reverse,im,'#ffffff');redraw()}})
   }
   return texture
 }
-export function createPageLayer(w:number,h:number,c:BookConfig,invalidate:()=>void,warm?:(texture:T.Texture)=>boolean){
+export function createPageLayer(w:number,h:number,c:BookConfig,invalidate:()=>void,warm?:(texture:T.Texture)=>boolean,segU=48,segV=18,grain=true,pageTextureWidth=960){
   let config=c
-  const paperMat=(side:T.Side=T.FrontSide,flip=false,shaded=true)=>{const m=new T.MeshPhongMaterial({side,shininess:PRESS_SCENE.paper.shininess,reflectivity:PRESS_SCENE.paper.reflectivity,specular:new T.Color(...PRESS_SCENE.paper.specular).multiplyScalar(PRESS_SCENE.paper.reflectivity)});if(shaded)applyPaperShading(m,flip);return m}
+  const paperMat=(side:T.Side=T.FrontSide,flip=false,shaded=true)=>{const m=new T.MeshPhongMaterial({side,shininess:PRESS_SCENE.paper.shininess,reflectivity:PRESS_SCENE.paper.reflectivity,specular:new T.Color(...PRESS_SCENE.paper.specular).multiplyScalar(PRESS_SCENE.paper.reflectivity)});if(shaded)applyPaperShading(m,flip,grain?1:0);return m}
   const root=new T.Group(),left=new T.Mesh(new T.PlaneGeometry(w,h,48,1),paperMat(T.FrontSide,true)),right=new T.Mesh(new T.PlaneGeometry(w,h,48,1),paperMat())
   const slots:Array<{leaf:T.Group;front:T.MeshPhongMaterial;back:T.MeshPhongMaterial;gpu:ReturnType<typeof createGpuPage>;fm:T.Mesh;bm:T.Mesh}>=[]
   left.name='Reading page left';right.name='Reading page right'
   for(const mesh of [left,right]){mesh.castShadow=true;mesh.receiveShadow=true}
   function slot(i:number){
     if(slots[i])return slots[i]
-    const geometry=createCurlGeometry(w,h),gpu=createGpuPage(w,h)
+    const geometry=createCurlGeometry(w,h,segU,segV),gpu=createGpuPage(w,h)
     const front=paperMat(T.FrontSide),back=paperMat(T.BackSide)
     gpu.attach(front);gpu.attach(back)
     const leaf=new T.Group(),fm=new T.Mesh(geometry,front),bm=new T.Mesh(geometry,back)
@@ -100,7 +120,7 @@ export function createPageLayer(w:number,h:number,c:BookConfig,invalidate:()=>vo
     const key=index+':'+flip
     if(keys.get(mat)===key)return
     if(mat.map){mat.map.userData.disposed=true;mat.map.dispose()}
-    mat.map=pageTexture(config,index,flip,invalidate);mat.needsUpdate=true;keys.set(mat,key)
+    mat.map=pageTexture(config,index,flip,invalidate,pageTextureWidth);mat.needsUpdate=true;keys.set(mat,key)
   }
   function update(next:BookConfig){
     if(next.pageImages!==config.pageImages||next.pageCount!==config.pageCount||next.paperColor!==config.paperColor||next.title!==config.title||next.pageBleed!==config.pageBleed||next.coverColor!==config.coverColor)keys.clear()

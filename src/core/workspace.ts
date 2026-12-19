@@ -1,3 +1,4 @@
+import {fitBinding} from './binding'
 import {defaults,parseConfig,type BookConfig} from './schema'
 export type Project={id:string;name:string;config:BookConfig;updated:number}
 export type Asset={id:string;name:string;data:string}
@@ -5,6 +6,7 @@ export type Workspace={active:string;projects:Project[];assets:Asset[]}
 export type History={past:BookConfig[];present:BookConfig;future:BookConfig[];group:string;at:number}
 export const history=(present:BookConfig):History=>({past:[],present,future:[],group:'',at:0})
 export function edit(h:History,next:BookConfig,group='',at=0):History{
+  next=fitBinding(next)
   if(Object.keys(next).every(k=>next[k as keyof BookConfig]===h.present[k as keyof BookConfig]))return h
   const merge=!!group&&h.group===group&&at>=h.at&&at-h.at<500
   return {past:merge?h.past:[...h.past.slice(-39),h.present],present:next,future:[],group,at}

@@ -3,8 +3,6 @@ import {clamp} from './pagePhysics'
 export type Chain={positions:Float64Array;tangents:Float64Array;width:number}
 const smooth=(x:number)=>{x=clamp(x);return x*x*(3-2*x)}
 // Independent CPU representation of the reference's 33-point position/tangent chain.
-// The reference's static stack is curved too; our existing flat stacks require an
-// endpoint blend until that stack is replaced. No proprietary mesh or shader copied.
 export function makeChain(width:number,progress:number,flex:number):Chain{
   const n=R.chainNodes,positions=new Float64Array(n*2),tangents=new Float64Array(n*2)
   const p=clamp(progress),angle=p*Math.PI,blend=Math.sin(angle)*clamp(flex)
@@ -32,11 +30,17 @@ export function sampleChain(chain:Chain,u:number){
 // Fade the local roll out before switching its normal direction at the apex.
 // This also handles a dragged leaf crossing the midpoint with residual curl.
 export const safeRollAmount=(amount:number,progress:number)=>Math.max(0,amount)*smooth(Math.abs(progress-.5)/.055)
+// Keep the diagonal fold outside the first material column even on tall pages.
+// Both the visible shader and CPU pick/contact meshes use this angle.
+export function foldTilt(width:number,height:number,grip:number){
+  const limit=Math.atan2((R.curl.pivotU-1/48)*width,height/2)
+  return clamp(grip*R.curl.foldTiltDeg*Math.PI/180,-limit,limit)
+}
 export function rollPoint(chain:Chain,u:number,v:number,height:number,amount:number,grip:number,grabU=1,progress=0){
   const c=R.curl,w=chain.width,x=u*w,y=v*height,base=sampleChain(chain,u)
   amount=safeRollAmount(amount,progress)
   if(amount<=1e-6||u<=0)return [base.x,y,base.z] as const
-  const tilt=grip*c.foldTiltDeg*Math.PI/180,dx=Math.cos(tilt),dy=Math.sin(tilt)
+  const tilt=foldTilt(w,height,grip),dx=Math.cos(tilt),dy=Math.sin(tilt)
   const xi=(x-c.pivotU*w)*dx+(y-(c.pivotV-.5)*height)*dy
   if(xi<=0)return [base.x,y,base.z] as const
   const span=c.span/R.sourcePageWidth*w*(1+(1-clamp(grabU))*1.2),steps=Math.max(1,Math.ceil(xi/(span/64))),ds=xi/steps

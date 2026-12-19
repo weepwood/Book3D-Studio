@@ -1,6 +1,12 @@
 # Book3D Studio
 
-独立 Web 3D 书籍设计工作台，参考 Stripe Press 的交互设计思路，使用自有程序化几何及生成纹理，不复制其专有模型或素材。
+在浏览器里编辑封面、书脊和内页，预览翻页并导出 PNG。默认使用从 weepwood.github.io 提取的阅读器。模型、贴图和原书演示资源随项目提供，来源及适配说明见[原版阅读器](docs/original-reader.md)。
+
+## 运行和验证
+
+使用 Node.js 22，运行 `npm ci` 和 `npm run dev`。首页打开编辑器，`/press/index.html` 展示原书，`/?legacy` 用于旧引擎回归测试。生产构建使用 `npm run build`。
+
+单元测试使用 `npm test`。安装 Playwright Chromium 后，使用 `npm run test:browser -- original-reader.spec.ts` 检查默认阅读器。下文 V0.8 的几何诊断说明适用于旧引擎。
 
 ## V0.8.0 · 三维几何可靠性（发布候选）
 - 默认几何修复受书芯支撑时的后封面局部穿透，保留装订根部与书芯厚度。
