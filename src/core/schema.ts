@@ -1,3 +1,4 @@
+import {bindingThickness,fitBinding} from './binding'
 export type BookConfig = {
   version: 1
   title: string
@@ -6,6 +7,7 @@ export type BookConfig = {
   width: number
   height: number
   thickness: number
+  autoThickness: boolean
   boardThickness: number
   cornerRadius: number
   pageInset: number
@@ -48,7 +50,7 @@ export type BookConfig = {
 }
 export const defaults: BookConfig = {
   version: 1, title: 'The Art of Making', subtitle: 'FIELD NOTES / VOLUME 01',
-  author: 'STUDIO EDITIONS', width: 150, height: 220, thickness: 32, boardThickness: 2.5, cornerRadius: 1.2, pageInset: 2.5,
+  author: 'STUDIO EDITIONS', width: 150, height: 220, thickness: bindingThickness(12,2.5), autoThickness:true, boardThickness: 2.5, cornerRadius: 1.2, pageInset: 2.5,
   spineStyle: 'rounded', coverFlex: .28, pageCoupling: .45,
   coverColor: '#354d40', paperColor: '#e8dfca', inkColor: '#dec48d',
   finish: 'cloth', roughness: 0.68, coverImage: '', backImage:'', spineImage:'', backText:'', spineText:'',
@@ -102,7 +104,11 @@ export function parseConfig(raw: unknown): BookConfig {
   const images=v.pageImages??[]
   if(!Array.isArray(images)||images.length>40||images.some(x=>typeof x!=='string'||x.length>1_500_000||!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(x))||images.reduce((sum,x)=>sum+x.length,0)>24_000_000)throw Error('无效或过大的内页素材')
   out.pageImages=images.slice();out.pageCount=Math.max(2,Math.min(40,Math.round(out.pageCount),40));out.pageCount=Math.max(out.pageCount,images.length);out.pageIndex=Math.min(Math.floor(out.pageIndex),Math.ceil(out.pageCount/2))
-  return out
+  if(v.autoThickness!==undefined&&typeof v.autoThickness!=='boolean')throw Error('无效厚度模式')
+  // Only migrate the old stock dimensions. Preserve explicitly customized bindings.
+  out.autoThickness=v.autoThickness??(v.thickness===undefined||
+    (v.thickness===32&&out.pageCount===12&&out.boardThickness===2.5))
+  return fitBinding(out)
 }
 export const presets: Record<string, Partial<BookConfig>> = {
   'Field Notes': {title:'The Art of Making',coverColor:'#354d40',inkColor:'#dec48d',finish:'cloth',roughness:.68},

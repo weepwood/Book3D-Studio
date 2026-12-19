@@ -20,17 +20,31 @@ export function surfaceChain(width:number,angle:number,offset=0):Chain{
 }
 // Source 67291 integrates tangent angle, not interpolated Cartesian points.
 // Endpoint profiles are exact; intermediate sheets conserve arc length.
-export function turningChain(width:number,p:number,flex:number,right:Chain,left:Chain,split=.5):Chain{
+export function turningChain(width:number,p:number,flex:number,right:Chain,left:Chain,split=.5,tipAngle=0):Chain{
  const t=clamp(p),n=33
  if(t===0)return right
- if(t===1)return {width,positions:Float64Array.from(left.positions,v=>-v),tangents:Float64Array.from(left.tangents,v=>-v)}
+ if(t===1)return {width:left.width,positions:Float64Array.from(left.positions,v=>-v),tangents:Float64Array.from(left.tangents,v=>-v)}
  const smooth=(v:number)=>{v=clamp(v);return v*v*(3-2*v)},edge=smooth(Math.min(t,1-t)*2),mix=smooth(t)
+ // The exposed length changes with the amount tucked into the binding.
+ // Keep the exact resting lengths at both ends of the turn.
+ width=T.MathUtils.lerp(right.width,left.width,mix)
  const angle=t*Math.PI,live=(smooth((t-.03)/.87)-clamp(split))*clamp(flex)
  const sweep=stackSweep(.9),flop=-Math.tanh(8*live)*PRESS_STACK_PROFILE.curlFlop*Math.max(0,(Math.sin(angle)-.6)/.4)*clamp(flex)
  const nodeAngles=(chain:Chain)=>Array.from({length:n},(_,i)=>Math.atan2(chain.tangents[2*i+1],chain.tangents[2*i]))
  const ra=nodeAngles(right),la=nodeAngles(left)
  const at=(a:number[],u:number)=>{const k=clamp(u)*(n-1),i=Math.min(n-2,Math.floor(k)),q=k-i;return a[i]*(1-q)+a[i+1]*q}
- const theta=(u:number)=>angle+(1-edge)*(at(ra,u)*(1-mix)+at(la,u)*mix)+edge*(live*sweep*stackBend(u,PRESS_STACK_PROFILE.pageCurlFrontPower)+flop*u*u)
+ // Bound the tangent before integration. Clipping vertices afterwards
+ // shortens the sheet and leaves a flat patch on the opposite board.
+ const theta=(u:number)=>{
+   const base=angle+(1-edge)*(at(ra,u)*(1-mix)+at(la,u)*mix)
+   const profile=PRESS_STACK_PROFILE
+   const tip=Math.pow(smooth((u-profile.tipFlopFromU)/(1-profile.tipFlopFromU)),profile.tipFlopFalloff)
+   const bend=edge*(live*sweep*stackBend(u,profile.pageCurlFrontPower)+flop*u*u)+tipAngle*tip*clamp(flex)
+   const halfRoom=Math.max(0,bend<0?base:Math.PI-base)/2
+   if(Math.abs(bend)<=halfRoom)return base+bend
+   if(!halfRoom)return base
+   return base+Math.sign(bend)*halfRoom*(1+Math.tanh(Math.abs(bend)/halfRoom-1))
+ }
  const positions=offsetStackProfile(width,theta,0,n),tangents=new Float64Array(n*2)
  for(let i=0;i<n;i++){const a=theta(i/(n-1));tangents[i*2]=Math.cos(a);tangents[i*2+1]=Math.sin(a)}
  return {width,positions,tangents}
@@ -46,7 +60,12 @@ export function createStackGeometry(w:number,h:number,depthSegments=2){
  const g=new T.BoxGeometry(w,h,1,48,1,depthSegments),p=g.getAttribute('position'),original=Float32Array.from(p.array),uv=g.getAttribute('uv'),originalUV=Float32Array.from(uv.array),normal=g.getAttribute('normal'),edgeAxis=Array.from({length:p.count},(_,i)=>Math.abs(normal.getX(i))>.5?1:Math.abs(normal.getY(i))>.5?2:0)
  // Original material depth coordinate survives all bending and compression.
  const depthCoord=new T.Float32BufferAttribute(Array.from({length:p.count},(_,i)=>original[i*3+2]+.5),1);g.setAttribute('paperDepth',depthCoord)
- return {g,pose(layers:Chain[],depth:number,sign:1|-1,compression=0){for(let i=0;i<p.count;i++){const x=original[i*3],y=original[i*3+1],z=original[i*3+2],fraction=clamp(sign===1?z+.5:.5-z),layer=fraction*(layers.length-1),lo=Math.min(layers.length-2,Math.floor(layer)),q=layer-lo,a=sampleChain(layers[lo],x/w+.5),b=sampleChain(layers[lo+1],x/w+.5);p.setXYZ(i,T.MathUtils.lerp(a.x,b.x,q)-w/2,y,z*depth+sign*(T.MathUtils.lerp(a.z,b.z,q)-depth*clamp(compression)*fraction))}const repeat=paperEdgeRepeat(w,depth);for(let i=0;i<p.count;i++){if(edgeAxis[i]===1)uv.setXY(i,originalUV[i*2]*repeat,originalUV[i*2+1]);else if(edgeAxis[i]===2)uv.setXY(i,originalUV[i*2],originalUV[i*2+1]*repeat)}uv.needsUpdate=true;p.needsUpdate=true;g.computeVertexNormals();g.computeBoundingSphere();g.computeBoundingBox()}}
+ const edge=new T.Float32BufferAttribute(new Float32Array(4*p.count),4)
+ g.setAttribute('edgeDistance',edge)
+ const units=15.6/w
+ return {g,pose(layers:Chain[],depth:number,sign:1|-1,compression=0){for(let i=0;i<p.count;i++){const x=original[i*3],y=original[i*3+1],z=original[i*3+2],fraction=clamp(sign===1?z+.5:.5-z),layer=fraction*(layers.length-1),lo=Math.min(layers.length-2,Math.floor(layer)),q=layer-lo,a=sampleChain(layers[lo],x/w+.5),b=sampleChain(layers[lo+1],x/w+.5);
+    edge.setXYZW(i,depth*fraction*units,(x+w/2)*units,edgeAxis[i]===1?(h/2-y)*units:100,edgeAxis[i]===1?(h/2+y)*units:100)
+    p.setXYZ(i,T.MathUtils.lerp(a.x,b.x,q)-w/2,y,z*depth+sign*(T.MathUtils.lerp(a.z,b.z,q)-depth*clamp(compression)*fraction))}edge.needsUpdate=true;const repeat=paperEdgeRepeat(w,depth);for(let i=0;i<p.count;i++){if(edgeAxis[i]===1)uv.setXY(i,originalUV[i*2]*repeat,originalUV[i*2+1]);else if(edgeAxis[i]===2)uv.setXY(i,originalUV[i*2],originalUV[i*2+1]*repeat)}uv.needsUpdate=true;p.needsUpdate=true;g.computeVertexNormals();g.computeBoundingSphere();g.computeBoundingBox()}}
 }
 // Interpolate the material depth on the actual hit triangle, not world Z.
 export function pickedDepth(g:T.BufferGeometry,face:{a:number;b:number;c:number},point:T.Vector3,sign:1|-1){
@@ -57,7 +76,8 @@ export function pickedDepth(g:T.BufferGeometry,face:{a:number;b:number;c:number}
 }
 export function poseSurface(g:T.BufferGeometry,chain:Chain,flip:boolean){
  const uv=g.getAttribute('uv'),p=g.getAttribute('position')
- for(let i=0;i<p.count;i++){const s=sampleChain(chain,flip?1-uv.getX(i):uv.getX(i));p.setXYZ(i,flip?chain.width/2-s.x:s.x-chain.width/2,p.getY(i),s.z)}
+ const centre=(g instanceof T.PlaneGeometry?g.parameters.width:chain.width)/2
+ for(let i=0;i<p.count;i++){const s=sampleChain(chain,flip?1-uv.getX(i):uv.getX(i));p.setXYZ(i,flip?centre-s.x:s.x-centre,p.getY(i),s.z)}
  p.needsUpdate=true;g.computeVertexNormals();g.computeBoundingSphere();g.computeBoundingBox()
 }
 
@@ -163,3 +183,35 @@ export function boundLayers(width:number,depth:number,compression:number){
  return [0,.5,1].map(f=>boundLayer(width,depth*f,compression))
 }
 export function bindingHeight(depth:number,compression:number){return depth*(1-clamp(compression))}
+
+// Add a crown above the compressed binding profile. The arch derivative
+// integrates to zero and vanishes at both ends. Integrate the remaining
+// horizontal travel from the unit tangent, keeping each strip inextensible.
+export function restingLayer(width:number,depth:number,compression:number,sign:1|-1=1):Chain{
+ // Nominal portal scale .96. Taper the cut using the actual layer depth,
+ // limiting the inset on unusually narrow books to retain the root clearance.
+ const tuck=.04*width*Math.tanh(depth*compression/(.04*width))
+ const allowed=Math.max(0,width-depth*compression/maxRiseFraction)
+ width-=Math.min(tuck,allowed*.85)
+ const base=boundLayer(width,depth,compression,sign)
+ if(!depth||!compression)return base
+ const peak=PRESS_STACK_PROFILE.curlEndReverse*width*.68*Math.tanh(5*depth*compression/width)
+ const slope=(u:number)=>peak/width*32*u*(1-u)*(1-2*u)
+ const angle0=Math.atan2(base.tangents[1]*sign,base.tangents[0])
+ // Scale both halves together when the binding tangent is almost vertical.
+ // Per-node clipping would remove only the rising half and lose thickness.
+ let gain=1
+ const rise=(u:number)=>Math.sin(angle0*bindingShape(u))
+ for(let j=1;j<BINDING_STEPS;j++){
+   const u=j/(2*BINDING_STEPS)
+   gain=Math.min(gain,(.999-rise(u))/slope(u))
+ }
+ const theta=(u:number)=>sign*Math.asin(rise(u)+gain*slope(u))
+ const positions=offsetStackProfile(width,theta,0,33)
+ const tangents=base.tangents
+ for(let i=0;i<33;i++){
+   const angle=theta(i/32)
+   tangents[2*i]=Math.cos(angle);tangents[2*i+1]=Math.sin(angle)
+ }
+ return {width,positions,tangents}
+}

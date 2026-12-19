@@ -3,7 +3,7 @@ import {test,expect} from '@playwright/test'
 import {writeFile} from 'node:fs/promises'
 test('真实 WebGL 工作台打开、连续前翻、后翻与关闭',async({page},testInfo)=>{
  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error'&&/WebGLProgram|shader error|VALIDATE_STATUS/i.test(m.text()))errors.push(m.text())})
- await page.goto('/')
+ await page.goto('/?legacy')
  await expect(page.getByText('正在读取本地项目…')).toHaveCount(0)
  const canvas=page.locator('.canvas-host canvas')
  await expect(canvas).toBeVisible()
@@ -48,7 +48,7 @@ test('真实 WebGL 工作台打开、连续前翻、后翻与关闭',async({page
 
 
 test('真实活动页重新抓取与取消',async({page},testInfo)=>{
- await page.goto('/')
+ await page.goto('/?legacy')
  await page.getByRole('button',{name:/内页/}).first().click()
  const duration=page.getByRole('spinbutton',{name:'翻页响应 数值'});await duration.fill('2');await duration.press('Enter')
  await page.getByRole('button',{name:/模型/}).click()
@@ -73,7 +73,7 @@ test('真实活动页重新抓取与取消',async({page},testInfo)=>{
 
 
 test('真实书芯边缘成组拾取与释放',async({page},testInfo)=>{
- await page.goto('/')
+ await page.goto('/?legacy')
  const host=page.locator('.canvas-host');await expect(host.locator('canvas')).toBeVisible()
  await page.getByRole('button',{name:'打开书籍',exact:true}).click()
  await expect(host).toHaveAttribute('data-page-ready','true',{timeout:12000})
@@ -91,7 +91,7 @@ test('真实书芯边缘成组拾取与释放',async({page},testInfo)=>{
 
 
 test('超六张整块书芯跳转',async({page},testInfo)=>{
- await page.goto('/')
+ await page.goto('/?legacy')
  await page.getByRole('button',{name:/内页/}).first().click()
  const count=page.getByRole('spinbutton',{name:'内页数量 数值'});await count.fill('40');await count.press('Enter')
  await page.getByRole('button',{name:/模型/}).click()
@@ -112,7 +112,7 @@ test('超六张整块书芯跳转',async({page},testInfo)=>{
 
 
 test('阅读缩放、受限平移及复位后翻页',async({page},testInfo)=>{
- await page.goto('/')
+ await page.goto('/?legacy')
  const host=page.locator('.canvas-host')
  await page.getByRole('button',{name:'打开书籍',exact:true}).click()
  await expect(host).toHaveAttribute('data-page-ready','true',{timeout:15000})
@@ -132,7 +132,7 @@ test('阅读缩放、受限平移及复位后翻页',async({page},testInfo)=>{
 
 test('阅读状态修改装订参数后重新适配，场景相机与方向选择一致',async({page})=>{
  await page.emulateMedia({reducedMotion:'reduce'})
- await page.goto('/')
+ await page.goto('/?legacy')
  const host=page.locator('.canvas-host')
  await page.getByRole('button',{name:'打开书籍',exact:true}).click()
  await expect(host).toHaveAttribute('data-page-ready','true')
@@ -151,7 +151,7 @@ test('阅读状态修改装订参数后重新适配，场景相机与方向选�
 })
 
 test('设置分组重置、材质预设与跨页选择保留作品数据',async({page})=>{
- await page.emulateMedia({reducedMotion:'reduce'});await page.goto('/')
+ await page.emulateMedia({reducedMotion:'reduce'});await page.goto('/?legacy')
  await page.locator('input[type=file][accept=".json,application/json"]').setInputFiles({name:'custom.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({version:1,title:'自定义书籍',width:200,pageCount:40,pageIndex:5,opening:180,roughness:.3,pageCurl:.2}))})
  const host=page.locator('.canvas-host');await expect(host).toHaveAttribute('data-page-index','5')
  await page.getByRole('button',{name:'重置书籍规格'}).click()
@@ -181,7 +181,7 @@ test('真实厚块抓取、交接纸叶衰减及取消返回',async({page},testI
      }
    })
  })
- await page.goto('/')
+ await page.goto('/?legacy')
  await page.getByRole('button',{name:/内页/}).first().click()
  const count=page.getByRole('spinbutton',{name:'内页数量 数值'});await count.fill('40');await count.press('Enter')
  await page.getByRole('button',{name:/模型/}).click()

@@ -3,7 +3,7 @@ import {clamp} from './pagePhysics'
 // Reference keeps six live leaves near the split. Here the same limit bounds
 // a contiguous active batch; stationary stack meshes represent the remainder.
 export const LIVE_LEAF_LIMIT=6
-export type ActiveLeaf={direction:1|-1;progress:number;opening?:boolean;span?:number;chunkGesture?:boolean;chunkLift?:number;handoffCurl?:number;grip?:number;velocity?:number;curlAmount?:number;grabU?:number}
+export type ActiveLeaf={direction:1|-1;progress:number;opening?:boolean;tipAngle?:number;span?:number;chunkGesture?:boolean;chunkLift?:number;handoffCurl?:number;grip?:number;velocity?:number;curlAmount?:number;grabU?:number}
 export function batchLayout(index:number,count:number,depth:number,direction:1|-1,requested:number,chunk=false){
   const unit=depth/Math.max(1,count),i=clamp(index,0,count)
   const active=Math.max(0,Math.min(chunk?count:LIVE_LEAF_LIMIT,Math.floor(requested),direction===1?count-i:i))
@@ -27,17 +27,19 @@ export function gravityDrop(elapsedMs:number,slot:number,count:number){
   const p=clamp((elapsedMs-R.gravityDelayMs*(count-slot))/R.gravityDropMs);return p*p*(3-2*p)
 }
 
-// The opening sequence is a separate presentation state, never a page-index
-// mutation. Reference gravityDrop timing is reused for each live leaf.
-// Opening is a decorative lift/return, not a multi-leaf turn. A single
-// representative sheet avoids the observed coplanar/crossing fan; the
-// remaining sheets stay in their static stacks. Real batch turns still use 6.
-export const OPENING_LEAF_LIMIT=1
-export const OPENING_DROP_MS=R.gravityDelayMs+R.gravityDropMs
-export function openingLeaves(index:number,count:number,elapsedMs:number):ActiveLeaf[]{
- const direction=index<count?1:-1,available=direction===1?count-index:index
- if(available<=0||elapsedMs>=OPENING_DROP_MS)return []
- return [{direction,opening:true,progress:.5*(1-gravityDrop(elapsedMs,0,OPENING_LEAF_LIMIT)),grip:0,curlAmount:0,grabU:1}]
+// The visible leaves stay on their original stack. Deeper leaves land
+// first, so that the page at the reading index remains on top.
+export const OPENING_LEAF_LIMIT=3
+export const OPENING_DROP_MS=R.gravityDelayMs*OPENING_LEAF_LIMIT+R.gravityDropMs
+export function openingLeaves(index:number,count:number,elapsedMs:number,angle=180):ActiveLeaf[]{
+ const direction=index<count?1:-1
+ const n=Math.min(OPENING_LEAF_LIMIT,direction===1?count-index:index)
+ if(n<=0||angle<=120||elapsedMs>=R.gravityDelayMs*n+R.gravityDropMs)return []
+ const lift=clamp((angle-120)/60)
+ return Array.from({length:n},(_,i)=>({
+   direction,opening:true,grip:0,curlAmount:0,grabU:1,
+   progress:(.5-.045*i)*lift*lift*(3-2*lift)*(1-gravityDrop(elapsedMs,i,n))
+ }))
 }
 
 export function activeSpan(leaves:ActiveLeaf[]){return leaves.reduce((n,a)=>n+Math.max(1,a.span??1),0)}
