@@ -1,8 +1,8 @@
-import {clamp01, liftedProgress, smooth, type Span} from './section'
+import {clamp01, liftedProgress, smooth, type Pressure, type Span} from './section'
 import {boundLeaves,READ_ANGLE} from '../binding'
 
 type Travel={start:number,end:number,elapsed:number,seconds:number,speed:number}
-type Turn={lo:number,hi:number,p:number,velocity:number,grip:number,drag:number,held:boolean,travel?:Travel}
+type Turn={lo:number,hi:number,p:number,velocity:number,grip:number,drag:number,held:boolean,pressure?:Pressure,travel?:Travel}
 const closePacketSeconds=.26
 
 function travel(start:number,end:number,seconds:number,speed=0):Travel{
@@ -256,7 +256,8 @@ export class LeafMotion {
       if(prev&&prev.progress===progress&&(progress===0||progress===1)&&!lift&&!prev.lift){
         prev.hi=hi
         prev.grip=prev.drag=0
-      }else list.push({lo,hi,progress,drag,grip,lift})
+        prev.pressure=undefined
+      }else list.push({lo,hi,progress,drag,grip,lift,pressure:drag?t?.pressure:undefined})
     }
     const n=this.leaves,k=this.settled+1
     const t=this.turn

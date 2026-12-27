@@ -4,6 +4,10 @@ import type {BookConfig} from '../schema'
 export const clamp01=(n:number)=>Math.min(1,Math.max(0,n))
 export const smooth=(n:number)=>{const t=clamp01(n);return t*t*(3-2*t)}
 
+// Once picked up, the hand keeps the same lever arm and load even
+// through braking, cancelling or catching the other face mid-flight.
+export type Pressure={u:number,load:number}
+
 // Coordinates in centimetres. +x runs from the binding to the right edge,
 // +y up the spine and +z toward the reader. Both boundaries describe a
 // physical leaf; printed pages are textures on its two opposite faces.
@@ -14,6 +18,7 @@ export type Span={
   drag:number
   grip:number
   lift:number
+  pressure?:Pressure
 }
 // Lift the angle slightly to separate an idle corner from the stack.
 // Only actual turning progress should drive the lag in the free sheet.
@@ -93,6 +98,65 @@ export function boardPoint(b:Section,front:boolean,distance:number,depth:number,
   }
 }
 
+// A finger pushing inwards on the near edge first bows a flexible sheet
+// against the stack. Keep the hinge and both material lengths unchanged.
+// Measure curvature on the mid-surface and offset each printed face from
+// it, so the inside of a tight bend travels a shorter arc.
+function pressedSheet(b:Section,span:Span,boundary:number,row:number,angle:number,
+  arc:number,lag:number,spread:number,lift:number){
+  const {pressure,progress:p,drag}=span
+  if(!drag||!pressure||span.hi-span.lo!==1)return
+  const turn=clamp01(p-span.lift*liftOffset)
+  const d=drag>0?turn:1-turn
+  // Let both ends settle exactly on the ordinary stack. Heavy packets
+  // can't take the same curvature as a sheet of thin stock.
+  const active=smooth(d/.04)*(1-smooth((d-.42)/.42))
+  const load=pressure.load*smooth(b.curl/.69)*(1-smooth((b.sheet/b.length-.006)/.021))
+  const weight=active*load
+  if(!weight)return
+
+  const offset=(span.lo+span.hi-2*boundary)*b.sheet*.5
+  const body=b.length-arc,hinge=arc+angle*offset
+  // The fold is tied to the free length of the material beyond the
+  // hinge. Broaden it on thicker stock to keep both cuts facing out.
+  const reach=Math.max(.32+11*b.sheet/b.length,(b.length*pressure.u-hinge)/(b.length-hinge))
+  // The shortening of the projected sheet is quadratic in the angle.
+  // Blend the first bending mode into an open arc as the edge rises.
+  const unfurl=smooth((d-.18)/.26)
+  const amplitude=drag*active*(1.3+.12*smooth((d-.15)/.25))*Math.sqrt(load*Math.sin(Math.PI*d))
+  // A shorter lever leaves a longer overhang. Let that tail rise sooner
+  // and reduce differential lag so the far corner clears the stack too.
+  const delay=weight*drag*b.aperture*d*(1-smooth((d-.12)/.43))*Math.min(.75,reach)*smooth(reach/.65)
+  const twist=.2*span.grip*(row-span.grip)*b.corner/spread*lag*unfurl*reach**3
+  const mid=(span.lo+span.hi)/(2*b.leaves)
+  const crown=camber(b,p,mid)
+  // Match the two resting cambers before a sharp fold can invert the
+  // cut edge. The residual layer-specific camber decays as (1-weight)^3.
+  const align=weight*(1-weight)*(2-weight)
+  const curve=(t:number)=>{
+    const x=clamp01(t/reach),root=smooth(x/.12)
+    const bow=Math.sin(2*Math.PI*x)*(1-unfurl)+Math.cos(Math.PI*Math.min(1,1.16*x))*root*unfurl
+    return amplitude*bow-delay*root+weight*(crownSlope(crown,t)+
+      lift*smooth((t-.45)/.55)+twist*smooth((t-.1)/.85))
+  }
+  return (t:number,bend:number,slope:number)=>{
+    const rest=bend*(1-weight)+align*(crownSlope(crown,t)-slope)
+    // First-order inversion of the parallel arc length. Include the
+    // difference in hinge length when moving to the neutral coordinate.
+    const distance=offset*(angle*t+curve(t)+rest)
+    return rest+curve(t+distance/body)
+  }
+}
+
+function camber(b:Section,p:number,layer:number){
+  const arch=(1-p)*(1-Math.pow(layer,4))-p*(1-Math.pow(1-layer,4))
+  return arch*(b.aperture/Math.PI)*(1.6+1.5*b.curl)*Math.min(1,1.45*b.pageHeight/b.length)*(1-smooth(Math.sin(Math.PI*p)*1.9))
+}
+
+function crownSlope(rise:number,t:number){
+  return Math.asin(rise*t*(1-t)**3*(2-6*t))
+}
+
 // Three packed values per station: x, z and the unrolled material U.
 // The same samples are consumed by visible faces, edge walls, raycasts
 // and the renderer's depth pass.
@@ -119,10 +183,10 @@ export function traceSheet(b:Section,span:Span,boundary:number,row:number,out:Fl
   const twist=.2+1.12*b.corner*reach
   const lift=span.lift*ease*twist
   const base=angle+b.tilt
-  const arch=(1-p)*(1-Math.pow(boundary/b.leaves,4))-p*(1-Math.pow(1-boundary/b.leaves,4))
   // Relax the resting camber in flight before applying the corner twist.
   // Limit the absolute rise on wide sheets using the shorter dimension.
-  const rise=arch*(b.aperture/Math.PI)*(1.6+1.5*b.curl)*Math.min(1,1.45*b.pageHeight/b.length)*(1-smooth(Math.sin(Math.PI*p)*1.9))
+  const rise=camber(b,p,boundary/b.leaves)
+  const pressed=span.pressure&&pressedSheet(b,span,boundary,row,angle,arc,lag,spread,lift)
   const dense=b.hinge
   let last=0
   for(let j=0;j<COLUMNS;j++){
@@ -142,11 +206,11 @@ export function traceSheet(b:Section,span:Span,boundary:number,row:number,out:Fl
       const t=(s-arc-ds*.5)/body
       // Slope of t²(1-t)⁴. The crown sits a third of the way along the
       // free sheet, with a flat tangent at the hinge and the fore-edge.
-      const bow=rise*t*(1-t)**3*(2-6*t)
+      const slope=crownSlope(rise,t)
       const bend=lag*((.25+.8*twist)*smooth((t-.20)/.72)-
         (.94-.38*twist)*Math.sin(Math.PI*t))+
-        lift*smooth((t-.45)/.55)+Math.asin(bow)
-      const dir=base+bend
+        lift*smooth((t-.45)/.55)+slope
+      const dir=base+(pressed?pressed(t,bend,slope):bend)
       v.x+=ds*Math.cos(dir);v.z+=ds*Math.sin(dir)
     }
     out[j*3]=v.x;out[j*3+1]=v.z;out[j*3+2]=s/b.length

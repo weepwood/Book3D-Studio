@@ -36,7 +36,19 @@ export function grabPath(c:Dimensions,motion:LeafMotion,materialU:number,
   const row=contact?.row??turn.grip,back=contact?.back??(turn.drag<0)
   const trace=new Float64Array(COLUMNS*3)
   const u=clamp01(materialU)
-  const span={lo:turn.lo+1,hi:turn.hi+1,progress:0,lift:0,grip:turn.grip,drag:turn.drag}
+  // While lifting towards the camera the material can initially project
+  // away from a swipe. Compare one cm of rise to one cm of travel at
+  // pickup. Only load a single sheet dragged from rest.
+  if(!turn.pressure&&turn.p===(turn.drag>0?0:1)&&turn.hi-turn.lo===1&&u>.1){
+    const b=bindingSection(c,1,motion.split)
+    const x=turn.drag*b.length*u,y=b.pageHeight*row*.5
+    const origin=project(x,y,0,b),width=project(x+1,y,0,b)-origin
+    const rise=turn.drag*(project(x,y,1,b)-origin)
+    const load=width>0?Math.sqrt(smooth((rise/width-.12)/.42))*smooth((u-.1)/.4):0
+    if(load>0)turn.pressure={u,load}
+  }
+  const span={lo:turn.lo+1,hi:turn.hi+1,progress:0,lift:0,
+    grip:turn.grip,drag:turn.drag,pressure:turn.pressure}
   const sample=(progress:number)=>{
     const b=bindingSection(c,1,span.lo+(span.hi-span.lo)*progress)
     span.lift=motion.turnLift(progress)
@@ -50,7 +62,8 @@ export function grabPath(c:Dimensions,motion:LeafMotion,materialU:number,
   }
   // On a thick spine the projected path can bend sharply near mid-turn.
   // Subdivide when the midpoint misses its chord by more than 0.6 CSS
-  // pixels. Retain each sampled midpoint, bounding work at 161 projections.
+  // pixels. Retain each sampled midpoint. At most 161 curve projections
+  // plus the three tilt samples on initial pickup.
   const progress=[0],samples=[sample(0)]
   const append=(t:number,x:number,depth:number)=>{
     const n=progress.length-1

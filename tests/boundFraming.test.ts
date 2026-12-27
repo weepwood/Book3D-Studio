@@ -182,6 +182,38 @@ describe('default camera and toolbar clearance',()=>{
     }
   })
 
+  it('follows a short inward stroke on the near side of an oblique spread',()=>{
+    const view=views[0],surfaces=inspectionSurfaces(),pivot=new Object3D()
+    const vertex=new Vector3(),col=COLUMNS-5,row=6
+    const lens={zoom:1,panX:0,panY:0}
+    for(const yaw of [18,25,32,38])for(const dir of [1,-1]){
+      const c={...defaults,yaw:dir*yaw-28,pitch:5}
+      orientBook(pivot.rotation,c,1)
+      const rotation=new Matrix4().makeRotationFromEuler(pivot.rotation)
+      const m=new LeafMotion(c.pageCount,3,180)
+      const screenX=()=>{
+        const {section,sheets}=surfaces(c,m)
+        placeBook(pivot,fitBook(section,view,rotation,true,sheets),lens)
+        pivot.updateMatrixWorld()
+        const moving=sheets.length===3
+        const index=moving?1:dir>0?1:0
+        const r=(moving?row:0)+(dir<0?(moving?blockRows[1]:2):0)
+        vertex.fromArray(sheets[index],3*(r*COLUMNS+col))
+        if(!moving)vertex.y=0
+        return vertex.applyMatrix4(pivot.matrixWorld).project(view.camera).x*view.width/2
+      }
+      const initial=screenX(),paper=makeBlock(2)
+      paper.update(bindingSection(c,1,m.split),m.spans(0)[0])
+      m.grab(dir,0)
+      const path=grabPath(c,m,paper.uv[2*col],gripProjection(view,rotation,true,lens),gripWidth(view.width))
+      for(const distance of [4,8,12,16,22,32,48,64,96,128]){
+        const dx=-dir*distance
+        m.scrub(path(dx),0)
+        expect(Math.abs(screenX()-initial-dx),[dir,yaw,distance].join('/')).toBeLessThan(2)
+      }
+    }
+  })
+
   it('tracks a trimmed sheet across a rolling spine at 3× magnification',()=>{
     const view=views[0],camera=new PerspectiveCamera(),pivot=new Object3D()
     const blocks=blockRows.map(n=>makeBlock(n))

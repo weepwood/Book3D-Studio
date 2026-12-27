@@ -300,6 +300,35 @@ describe('embedded reading motion',()=>{
       m.release(true,.85,true)
     }
   })
+  it('loads only the first pickup and keeps the bend when braking and catching the back',()=>{
+    for(const dir of [1,-1]){
+      const m=new LeafMotion(12,3,180)
+      m.grab(dir,-.75)
+      let calls=0
+      const project=(x:number,_y:number,z:number)=>{calls++;return 18*x+dir*14*z}
+      const drag=grabPath(defaults,m,.84,project,180)
+      const samples=calls
+      expect(samples).toBeLessThanOrEqual(164)
+      expect(m.turn!.pressure).toEqual({u:.84,load:1})
+      for(const dx of [8,16,40,24])m.scrub(drag(-dir*dx),dir*.3)
+      expect(calls).toBe(samples)
+      m.release(true,.85)
+      m.tick(.012,.85)
+      const braking=m.spans(0)
+      expect(braking.map(s=>s.pressure)).toEqual([undefined,{u:.84,load:1},undefined])
+      expect(m.grab(-dir,.55)).toBe(true)
+      const caught=grabPath(defaults,m,.59,project,180,{back:dir>0,row:.55})
+      expect(calls-samples).toBeLessThanOrEqual(161)
+      expect(caught(0)).toBeCloseTo(m.turn!.p,10)
+      expect(m.spans(0)).toEqual(braking)
+      m.release(true,.85)
+      settle(m)
+      expect(m.settled).toBe(3)
+      m.grab(dir,.8)
+      grabPath(defaults,m,.84,x=>18*x,180)
+      expect(m.turn!.pressure).toBeUndefined()
+    }
+  })
   it('bounds the projection work at re-grab and only looks up the path during a drag',()=>{
     for(const dir of [-1,1]){
       const m=new LeafMotion(12,3,180)
