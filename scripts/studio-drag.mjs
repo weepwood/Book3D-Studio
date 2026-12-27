@@ -11,6 +11,16 @@ const cases={
   short:[{pageCount:2,thickness:60,autoThickness:false,pageCurl:1,pageCorner:1},.76,.34],
   angle:[{yaw:10,pitch:5},.73,.5]
 }
+const hover=process.argv.includes('--hover')
+const raised={pageHover:1,pageCorner:1}
+const corners={
+  lower:[{},.82,.735],
+  upper:[{},.81,.28],
+  edge:[raised,.825,.75],
+  album:[{...cases.album[0],...raised},.745,.69],
+  short:[{pageCount:2,thickness:60,autoThickness:false,...raised},.78,.712],
+  angle:[{...cases.angle[0],...raised},.707,.71]
+}
 const viewport={width:1360,height:850}
 const portions=[.04,.08,.16,.22,.30,.38,.45,.52,.61,.72,.82,.90]
 
@@ -36,24 +46,76 @@ function identify([x,y]){
     }
     throw Error('在翻动的纸页上找不到抓取点')
   }
-  let material
-  window.sampleHold=async()=>{
+  const edge=face?'hi':'lo',layer=hit.object.userData.span[edge]
+  const samples=new Map()
+  window.sampleHold=async(corner=false)=>{
     await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))
-    const {progress,held}=d.snapshot()
-    const mesh=d.book.children.find(o=>o.visible&&o.userData.span?.drag)
-    if(!mesh||!held)return {progress,held}
-    const {ids,weights}=material??=locate(mesh.geometry)
+    const {progress,held,frame}=d.snapshot()
+    const mesh=d.book.children.find(o=>{
+      const span=o.userData.span
+      return o.visible&&span&&(corner?span[edge]===layer:span.drag)
+    })
+    if(!mesh||(!corner&&!held))return {progress,held}
+    if(!samples.has(mesh))samples.set(mesh,locate(mesh.geometry))
+    const {ids,weights}=samples.get(mesh)
     const position=mesh.geometry.attributes.position
     const point=new k.Vector3(),vertex=new k.Vector3()
     ids.forEach((id,i)=>point.addScaledVector(vertex.fromBufferAttribute(position,id),weights[i]))
     point.applyMatrix4(mesh.matrixWorld).project(d.store.camera)
-    return {progress,held,x:(point.x+1)*innerWidth*.5}
+    return {progress,held,frame,x:(point.x+1)*innerWidth*.5,y:(1-point.y)*innerHeight*.5}
   }
   const {width,height,thickness,pageCount}=d.c
   const gl=d.store.gl.getContext(),ext=gl.getExtension('WEBGL_debug_renderer_info')
   return {u:face?1-u:u,v,face,zoom:window.studioRemember().zoom,w:innerWidth,h:innerHeight,
     c:{width,height,thickness,pageCount},start:d.snapshot().settled,
     renderer:ext?gl.getParameter(ext.UNMASKED_RENDERER_WEBGL):'unknown'}
+}
+
+async function drag(frame,move,ix,dir,width){
+  const samples=[]
+  let last=+(dir<0)
+  for(const t of portions){
+    const target=ix-Math.round(2*(ix-width/2)*t)
+    await move(target)
+    const {held,progress,x}=await frame.evaluate(()=>window.sampleHold())
+    assert.ok(held&&Number.isFinite(progress))
+    assert.ok(dir*(progress-last)>=-1e-6,'单向移动时进度倒退')
+    last=progress
+    if(x===undefined){
+      assert.equal(progress,+(dir>0),'活动纸页提前消失')
+      continue
+    }
+    assert.ok(Number.isFinite(x))
+    samples.push({target,progress,error:x-target})
+  }
+  assert.ok(samples.length)
+  return {samples}
+}
+
+async function cornerDrag(frame,move,ix,dir,initial){
+  // Track the raised surface even when the stationary and moving sheets
+  // merge. The ordinary drag probe instead counts that step as landed.
+  const sample=async()=>{
+    const point=await frame.evaluate(()=>window.sampleHold(true))
+    assert.ok(Number.isFinite(point.x)&&Number.isFinite(point.y))
+    return point
+  }
+  const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y)
+  await frame.waitForTimeout(350)
+  const down=await sample()
+  await move(ix-dir*11)
+  const moved=await sample()
+  await frame.waitForTimeout(350)
+  const still=await sample()
+  await move(ix-dir*112)
+  const far=await sample()
+  await move(ix)
+  const back=await sample()
+  assert.ok(moved.held&&still.held&&far.held&&back.held)
+  assert.equal(back.progress,+(dir<0))
+  return {downPx:distance(initial,down),downFrames:down.frame-initial.frame,
+    stopPx:distance(moved,still),stopFrames:still.frame-moved.frame,returnPx:distance(initial,back),
+    points:{initial,down,moved,still,far,back}}
 }
 
 async function exercise(browser,label,dir,cfg,x,y,zoom){
@@ -64,7 +126,7 @@ async function exercise(browser,label,dir,cfg,x,y,zoom){
   try{
     await page.addInitScript(c=>{
       if(window===top)localStorage.setItem('book3d.config',JSON.stringify(c))
-    },{version:1,ornament:true,opening:180,pageIndex:start,pageDuration:.3,pageHover:0,...cfg})
+    },{version:1,ornament:true,opening:180,pageIndex:start,pageDuration:.3,...(hover?{}:{pageHover:0}),...cfg})
     await page.goto(url.href)
     await page.frameLocator('iframe').locator('canvas').first().waitFor()
     await page.locator('.original-status').waitFor({state:'hidden'})
@@ -79,36 +141,23 @@ async function exercise(browser,label,dir,cfg,x,y,zoom){
     const ix=Math.round(rect.width*(dir===1?x:1-x)),iy=Math.round(rect.height*y)
     const move=x=>page.mouse.move(rect.x+x,rect.y+iy)
     await move(ix)
+    if(hover)await frame.waitForFunction(()=>window.studioDriver.book.children.some(o=>o.visible&&o.userData.span?.lift))
     await idle()
     const actual=await frame.evaluate(identify,[ix,iy])
     assert.equal(actual.face,+(dir<0))
     assert.equal(actual.start,start)
     assert.ok(Math.abs(actual.zoom-zoom)<1e-5)
+    const initial=hover&&await frame.evaluate(()=>window.sampleHold(true))
+    if(hover)assert.ok(Math.hypot(initial.x-ix,initial.y-iy)<.01,'抓取点与鼠标起点不符')
     await page.mouse.down()
-    const samples=[]
-    let last=+(dir<0)
-    for(const t of portions){
-      const target=ix-Math.round(2*(ix-rect.width/2)*t)
-      await move(target)
-      const {held,progress,x}=await frame.evaluate(()=>window.sampleHold())
-      assert.ok(held&&Number.isFinite(progress))
-      assert.ok(dir*(progress-last)>=-1e-6,'单向移动时进度倒退')
-      last=progress
-      if(x===undefined){
-        assert.equal(progress,+(dir>0),'活动纸页提前消失')
-        continue
-      }
-      assert.ok(Number.isFinite(x))
-      samples.push({target,progress,error:x-target})
-    }
-    assert.ok(samples.length)
+    const result=hover?await cornerDrag(frame,move,ix,dir,initial):await drag(frame,move,ix,dir,rect.width)
     await page.keyboard.press('Escape')
     await page.mouse.up()
     await idle()
     const after=await frame.evaluate(()=>window.studioDriver.snapshot())
     assert.deepEqual([after.settled,after.target,after.progress],[start,start,null])
     assert.deepEqual(errors,[])
-    return {label,dir,ix,iy,...actual,samples}
+    return {label,dir,ix,iy,...actual,...result}
   }finally{await page.close()}
 }
 
@@ -122,13 +171,15 @@ function summarize(trials){
 const browser=await openBrowser()
 try{
   const trials=[]
-  for(const [label,[cfg,x,y]] of Object.entries(cases)){
-    for(const zoom of [1,3])for(const dir of [1,-1]){
+  for(const [label,[cfg,x,y]] of Object.entries(hover?corners:cases)){
+    for(const zoom of hover?[1]:[1,3])for(const dir of [1,-1]){
       trials.push(await exercise(browser,label,dir,cfg,x,y,zoom))
     }
   }
-  const regular=summarize(trials.filter(t=>t.label!=='angle'))
-  const oblique=summarize(trials.filter(t=>t.label==='angle'))
-  console.log(JSON.stringify({browser:browser.version(),renderer:trials[0].renderer,viewport,regular,oblique,
+  const max=k=>+Math.max(...trials.map(t=>t[k])).toFixed(4)
+  const results=hover?{grips:trials.length,maxDownPx:max('downPx'),maxDownFrames:max('downFrames'),
+    maxStopPx:max('stopPx'),maxStopFrames:max('stopFrames'),maxReturnPx:max('returnPx')}:
+    {regular:summarize(trials.filter(t=>t.label!=='angle')),oblique:summarize(trials.filter(t=>t.label==='angle'))}
+  console.log(JSON.stringify({browser:browser.version(),renderer:trials[0].renderer,viewport,...results,
     trials:process.env.STUDIO_RAW==='1'?trials:undefined},null,2))
 }finally{await browser.close()}
