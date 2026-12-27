@@ -194,7 +194,7 @@ export class StudioDriver{
         this.blocks[blockSlot(i,spans.length)].apply(b,span,this.cache)
       })
       if(!this.motion.busy&&!this.motion.turn&&(this.motion.opening===0||this.motion.opening===1))
-        this.cache.warm(this.motion.settled,!this.motion.opening)
+        this.cache.warm(this.motion.settled,!this.motion.opening,this.motion.settled<this.visibleIndex)
       this.dirty=false
     }
     for(const {light,intensity} of this.lights)light.intensity=intensity*this.c.light/3

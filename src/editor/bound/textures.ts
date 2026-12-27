@@ -183,14 +183,15 @@ export class PageCache {
     }
     return entry.texture
   }
-  warm(index:number,closed:boolean){
+  warm(index:number,closed:boolean,reverse:boolean){
     clearTimeout(this.warmTimer)
     if(this.pending)return
     // Prepare the upcoming spread behind the closed cover. Once open,
     // only warm neighbours of the visible spread, one surface per task.
     const right=2*index
-    const queue=(closed?[right,right-1]:[right+1,right+2,right-2,right-3])
-      .filter(n=>n>=0&&n<this.config.pageCount)
+    const ahead=[right+1,right+2],behind=[right-2,right-3]
+    const nearby=reverse?behind.concat(ahead):ahead.concat(behind)
+    const queue=(closed?[right,right-1]:nearby).filter(n=>n>=0&&n<this.config.pageCount)
     const next=()=>{
       if(document.hidden||this.pending)return
       const page=queue.shift()!
