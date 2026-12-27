@@ -36,6 +36,7 @@ export function makeBlock(rows:number,arrays:Pick<typeof globalThis,'Float32Arra
   const sample=new Float64Array(COLUMNS*3)
   const reference=new Float32Array(rows>2?3*faceSize:0)
   const heights=new Float64Array(rows)
+  let layout:{hinge:number,length:number,sheet:number,lo:number,hi:number}|undefined
 
   // Two alternating length constraints. Twisting the leading corner moves
   // rows apart in XZ, so shorten their projected Y spacing. Then project
@@ -68,6 +69,11 @@ export function makeBlock(rows:number,arrays:Pick<typeof globalThis,'Float32Arra
     }
   }
   const update=(b:Section,span:Span)=>{
+    // U is measured on undeformed stock. Tint, edge grain and UVs only
+    // change when the material interval or the book dimensions change.
+    const changed=!layout||layout.hinge!==b.hinge||layout.length!==b.length||
+      layout.sheet!==b.sheet||layout.lo!==span.lo||layout.hi!==span.hi
+    if(changed)layout={hinge:b.hinge,length:b.length,sheet:b.sheet,lo:span.lo,hi:span.hi}
     for(let face=0;face<2;face++){
       const level=face?span.hi:span.lo
       for(let row=0;row<rows;row++){
@@ -79,6 +85,7 @@ export function makeBlock(rows:number,arrays:Pick<typeof globalThis,'Float32Arra
           position[p]=sample[r]
           position[p+1]=(v-.5)*b.pageHeight
           position[p+2]=sample[r+1]
+          if(!changed)continue
           const u=sample[r+2]
           uv[2*i]=face?1-u:u
           uv[2*i+1]=v
@@ -120,6 +127,7 @@ export function makeBlock(rows:number,arrays:Pick<typeof globalThis,'Float32Arra
         for(let face=0;face<2;face++,dst++){
           const j=(face*faceSize+src)*3,i=dst*3
           position[i]=position[j];position[i+1]=position[j+1];position[i+2]=position[j+2]
+          if(!changed)continue
           uv[dst*2]=(face?span.hi:span.lo)*b.sheet/.8
           uv[dst*2+1]=n/(strip.length-1)*6
           const shade=side===3?.64:.93
@@ -127,6 +135,7 @@ export function makeBlock(rows:number,arrays:Pick<typeof globalThis,'Float32Arra
         }
       }
     }
+    return changed
   }
   return {position,uv,color,index,faceIndices,update}
 }

@@ -1,7 +1,11 @@
 import {test,expect,type Page} from '@playwright/test'
 import type {StudioDriver} from '../src/editor/bound/driver'
 
-type Studio=Window & {studioDriver:StudioDriver,studioRemember:()=>{zoom:number}}
+type Studio=Window & {
+  studioDriver:StudioDriver
+  studioRemember:()=>{zoom:number}
+  studioCapture:(scale:number,transparent:boolean,edge?:number)=>Promise<Blob>
+}
 async function start(page:Page,config:Record<string,unknown>={}){
   const errors:string[]=[]
   page.on('pageerror',error=>errors.push(error.message))
@@ -23,6 +27,36 @@ async function start(page:Page,config:Record<string,unknown>={}){
   const xy=(u:number,v:number)=>[bounds.x+bounds.width*u,bounds.y+bounds.height*v] as const
   return {read,stable,count,body,errors,xy,iframe}
 }
+
+test('连续慢帧只降低运动中的缓冲分辨率，导出和落页后恢复原始像素',async({page})=>{
+  await page.addInitScript(()=>{
+    if(window===top)return
+    const schedule=window.requestAnimationFrame.bind(window)
+    window.requestAnimationFrame=callback=>schedule(time=>{
+      if(document.body?.hasAttribute('data-slow'))setTimeout(()=>callback(time),85)
+      else callback(time)
+    })
+  })
+  const {body,stable,errors}=await start(page,{opening:180,pageDuration:2})
+  await stable(0)
+  const size=()=>body.locator('canvas').first().evaluate((canvas:HTMLCanvasElement)=>[canvas.width,canvas.height])
+  const native=await size()
+  await body.evaluate(el=>el.setAttribute('data-slow',''))
+  await body.press('ArrowRight')
+  await expect.poll(async()=>(await size())[0],{timeout:12000}).toBeLessThan(native[0])
+  const exported=await body.evaluate(async()=>{
+    const blob=await (window as Studio).studioCapture(1,true)
+    const bitmap=await createImageBitmap(blob)
+    const dimensions=[bitmap.width,bitmap.height]
+    bitmap.close()
+    return dimensions
+  })
+  expect(exported).toEqual(native)
+  await body.evaluate(el=>el.removeAttribute('data-slow'))
+  await stable(1)
+  expect(await size()).toEqual(native)
+  expect(errors).toEqual([])
+})
 
 test('抓住书角、拖回、失焦取消与落页使用同一页码',async({page})=>{
   const {read,stable,count,xy,body,errors}=await start(page,{opening:180})

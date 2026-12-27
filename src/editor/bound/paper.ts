@@ -1,3 +1,4 @@
+import {DynamicDrawUsage} from 'three'
 import {makeBlock} from '../../core/bound/block'
 import type {Section,Span} from '../../core/bound/section'
 import type {Kit} from './runtime'
@@ -6,13 +7,14 @@ import type {PageCache} from './textures'
 export function paperMesh(kit:Kit,rows:number){
   const data=makeBlock(rows,kit)
   const geometry=new kit.BufferGeometry()
-  const pos=new kit.BufferAttribute(data.position,3)
+  const pos=new kit.BufferAttribute(data.position,3).setUsage(DynamicDrawUsage)
   const uv=new kit.BufferAttribute(data.uv,2)
   const color=new kit.BufferAttribute(data.color,3)
   geometry.setAttribute('position',pos)
+  geometry.setAttribute('normal',new kit.BufferAttribute(new kit.Float32Array(data.position.length),3).setUsage(DynamicDrawUsage))
   geometry.setAttribute('uv',uv)
   geometry.setAttribute('color',color)
-  geometry.setIndex(new kit.BufferAttribute(data.index,1))
+  geometry.setIndex(new kit.BufferAttribute(data.index,1).setUsage(DynamicDrawUsage))
   geometry.addGroup(0,data.faceIndices,0)
   geometry.addGroup(data.faceIndices,data.faceIndices,1)
   geometry.addGroup(2*data.faceIndices,data.index.length-2*data.faceIndices,2)
@@ -23,9 +25,10 @@ export function paperMesh(kit:Kit,rows:number){
   mesh.castShadow=mesh.receiveShadow=true
   const apply=(b:Section,span:Span,cache:PageCache)=>{
     mesh.userData.span=span
-    data.update(b,span)
+    const layoutChanged=data.update(b,span)
     geometry.index!.needsUpdate=true
-    pos.needsUpdate=uv.needsUpdate=color.needsUpdate=true
+    pos.needsUpdate=true
+    if(layoutChanged)uv.needsUpdate=color.needsUpdate=true
     geometry.computeVertexNormals()
     geometry.computeBoundingSphere()
     mats[0].map=cache.face(span.lo*2-2)

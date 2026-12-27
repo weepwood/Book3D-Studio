@@ -44,7 +44,8 @@ export class LeafMotion {
     this.target=this.settled=index
     this.opening=spreadAmount(opening)
   }
-  get busy(){return !!(this.lid||this.turn&&!this.turn.held||this.hover!==this.hoverGoal)}
+  get travelling(){return !!(this.lid||this.turn&&!this.turn.held)}
+  get busy(){return this.travelling||this.hover!==this.hoverGoal}
   get split(){
     const t=this.turn
     return 1+(t?t.lo+(t.hi-t.lo)*t.p:this.settled)

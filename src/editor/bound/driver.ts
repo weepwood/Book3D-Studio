@@ -8,6 +8,7 @@ import {blockRows,blockSlot} from '../../core/bound/block'
 import {createCover} from './cover'
 import {paperMesh} from './paper'
 import {PageCache} from './textures'
+import {MotionResolution} from './resolution'
 import type {Kit,Store} from './runtime'
 
 type Events={onRead:(read:boolean)=>void,onTurn:(index:number)=>void,onReady:()=>void,onSettle:(index:number)=>void,onFailure:(message:string)=>void}
@@ -34,6 +35,7 @@ export class StudioDriver{
   private input?:ReturnType<typeof installInput>
   private viewport:ReturnType<typeof measureViewport>
   private motion:LeafMotion
+  private resolution:MotionResolution
   private progress={current:0}
   private dirty=true
   private reduced:MediaQueryList
@@ -41,6 +43,7 @@ export class StudioDriver{
   constructor(private host:Host,private kit:Kit,private c:BookConfig,private events:Events){
     this.viewport=measureViewport(host)
     this.motion=new LeafMotion(c.pageCount,c.pageIndex,c.opening)
+    this.resolution=new MotionResolution(new kit.Vector2())
     this.reduced=host.matchMedia('(prefers-reduced-motion: reduce)')
     this.pivot=new kit.Group()
     this.book=new kit.Group()
@@ -59,8 +62,8 @@ export class StudioDriver{
     this.observer.observe(canvas)
     this.host.document.addEventListener('visibilitychange',this.visibility)
     this.reduced.addEventListener('change',this.motionPreference)
-    this.input=installInput(this.host,this.kit,store,this.book,this.motion,()=>this.c,this.reduced,this.events,()=>{
-      this.dirty=true
+    this.input=installInput(this.host,this.kit,store,this.book,this.motion,()=>this.c,this.reduced,this.events,(geometry=true)=>{
+      if(geometry)this.dirty=true
       this.request()
     })
     this.host.addEventListener('resize',this.resize)
@@ -205,9 +208,9 @@ export class StudioDriver{
       const x=axis(0),y=axis(4),z=axis(8)
       let low=0
       const support=(obj:T.Object3D)=>{
-        const pos=(obj as T.Mesh).geometry.attributes.position
-        for(let i=0;i<pos.count;i++){
-          low=Math.min(low,pos.getX(i)*x+pos.getY(i)*y+pos.getZ(i)*z)
+        const pos=(obj as T.Mesh).geometry.attributes.position.array
+        for(let i=0;i<pos.length;i+=3){
+          low=Math.min(low,pos[i]*x+pos[i+1]*y+pos[i+2]*z)
         }
       }
       support(this.cover.root.children[0])
@@ -215,6 +218,7 @@ export class StudioDriver{
       const {x:px,y:py}=this.pivot.position
       plane.position.set(px,py,tableZ+(low-.78)/n[10])
     }
+    this.resolution.apply(gl,time,dt,this.motion.travelling)
     gl.render(scene,camera)
     if(this.visibleIndex!==this.motion.settled){
       this.visibleIndex=this.motion.settled
@@ -246,6 +250,7 @@ export class StudioDriver{
     }
     await this.cache.ready()
     if(this.stopped)throw Error('项目已切换，已取消导出')
+    return this.resolution.original(this.store!.gl)
   }
   dispose(){
     this.stopped=true

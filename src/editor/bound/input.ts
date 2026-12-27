@@ -23,7 +23,7 @@ type Press={
   initial:number
 }
 export function installInput(host:Host,kit:Kit,store:Store,book:T.Group,motion:LeafMotion,
-  config:()=>BookConfig,reduced:MediaQueryList,events:Events,request:()=>void){
+  config:()=>BookConfig,reduced:MediaQueryList,events:Events,request:(geometry?:boolean)=>void){
   host.document.body.tabIndex=0
   const {camera}=store,ray=new kit.Raycaster(),mouse=new kit.Vector2(),vector=new kit.Vector3()
   const pointers=new Map<number,Point>()
@@ -68,7 +68,7 @@ export function installInput(host:Host,kit:Kit,store:Store,book:T.Group,motion:L
       if(c.interaction==='hover'&&!reduced.matches){
         pose.x=(hoverPoint.y/host.innerHeight-.5)*.45
         pose.y=(hoverPoint.x/host.innerWidth-.5)*.6
-        request()
+        request(false)
       }else host.document.body.style.cursor=c.interaction==='orbit'?'grab':hitTest(hoverPoint)?'pointer':''
       return
     }
@@ -180,7 +180,7 @@ export function installInput(host:Host,kit:Kit,store:Store,book:T.Group,motion:L
       pose.y+=(point.x-p.last.x)*.008
     }
     p.last=point;p.time=e.timeStamp
-    request()
+    request(p.mode==='cover'||p.mode==='read')
   }
   function up(e:PointerEvent){
     ignore(e)
@@ -193,7 +193,7 @@ export function installInput(host:Host,kit:Kit,store:Store,book:T.Group,motion:L
     clearHover()
     if(!reading()&&config().interaction==='hover'){
       pose.x=pose.y=0
-      request()
+      request(false)
     }
   }
   function key(e:KeyboardEvent){

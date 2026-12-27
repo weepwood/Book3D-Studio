@@ -36,16 +36,17 @@ export function fitBook(b:Section,extents:Viewport,matrix:T.Matrix4,reading:bool
   const lens=distance*height/worldHeight
   const r=matrix.elements
   let left=Infinity,right=-Infinity,bottom=Infinity,top=-Infinity
+  // Both height endpoints are affine in the transformed Y coordinate.
+  // Their support values are constant across all XZ samples in this pose.
+  const half=b.height/2,dy=r[6]/lens
+  const leftPad=half*Math.abs(r[4]-side*dy),rightPad=half*Math.abs(r[4]+side*dy)
+  const lowerPad=half*Math.abs(r[5]-below*dy),upperPad=half*Math.abs(r[5]+above*dy)
   const edge=(x:number,z:number)=>{
-    for(const y of [-b.height/2,b.height/2]){
-      const px=x*r[0]+y*r[4]+z*r[8]
-      const py=x*r[1]+y*r[5]+z*r[9]
-      const pz=(x*r[2]+y*r[6]+z*r[10])/lens
-      left=Math.min(left,px-side*pz)
-      right=Math.max(right,px+side*pz)
-      bottom=Math.min(bottom,py-below*pz)
-      top=Math.max(top,py+above*pz)
-    }
+    const px=x*r[0]+z*r[8],py=x*r[1]+z*r[9],pz=(x*r[2]+z*r[10])/lens
+    left=Math.min(left,px-side*pz-leftPad)
+    right=Math.max(right,px+side*pz+rightPad)
+    bottom=Math.min(bottom,py-below*pz-lowerPad)
+    top=Math.max(top,py+above*pz+upperPad)
   }
   const p={x:0,z:0}
   for(const front of [false,true]){

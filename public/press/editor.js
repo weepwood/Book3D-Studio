@@ -66,17 +66,18 @@ if (studioEmbedded) {
   }
   window.studioTransform=()=>({pose,view,orbit})
   window.studioCapture=async(scale,transparent,edge)=>{
-    await window.studioDriver.prepareExport()
+    const native=await window.studioDriver.prepareExport()
     const {gl,scene,camera}=state
     if(gl.getContext().isContextLost() || !scene.getObjectByName('cover_1'))throw Error('请等待书本加载完成')
     const canvas=gl.domElement, ratio=gl.getPixelRatio()
     const size=gl.getSize(camera.position.clone())
-    const longest=Math.max(canvas.width,canvas.height)
+    const width=Math.floor(size.x*native),height=Math.floor(size.y*native)
+    const longest=Math.max(width,height)
     if(!longest)throw Error('当前预览区域不可用')
     const factor=(edge?clamp(edge,256,4096):Math.min(4096,longest*scale))/longest
     const out=document.createElement('canvas')
-    out.width=Math.round(canvas.width*factor)
-    out.height=Math.round(canvas.height*factor)
+    out.width=Math.round(width*factor)
+    out.height=Math.round(height*factor)
     const ctx=out.getContext('2d'), shadows=[]
     if(!ctx)throw Error('图片尺寸超出可用内存，请降低导出分辨率')
     try{
