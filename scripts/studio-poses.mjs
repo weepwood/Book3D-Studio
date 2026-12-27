@@ -65,8 +65,8 @@ async function pose({mode,percent,direction}){
       (turning&&percent<100&&(progress===null||Math.abs(progress-percent/100)>1e-6))||
       settled!==c.pageIndex+Number(turning&&percent===100))throw Error('画面未到达指定姿态')
   if(direction){
-    // Sample the central 88% of the sewn axis in the actual transparent
-    // export. Deduplicate pixels where an end-on view foreshortens it.
+    // Sample the central 88% of each joint. When the page counts differ,
+    // the shared paper roots can be far from the jacket centreline.
     const image=await createImageBitmap(png)
     const canvas=document.createElement('canvas')
     const w=canvas.width=image.width,h=canvas.height=image.height
@@ -76,23 +76,45 @@ async function pose({mode,percent,direction}){
     image.close()
     const data=ctx.getImageData(0,0,w,h).data
     if(data[3]!==0)throw Error('透明背景未生效')
-    const end=side=>{
-      const point=driver.book.position.clone().set(0,c.height*.044*side,0)
-      point.applyMatrix4(driver.book.matrixWorld).project(driver.store.camera)
+    const camera=driver.store.camera
+    const project=point=>{
+      point.project(camera)
       return [(1+point.x)*w/2,(1-point.y)*h/2]
     }
-    const a=end(-1),b=end(1)
-    const steps=Math.max(1,Math.ceil(2*Math.hypot(b[0]-a[0],b[1]-a[1])))
+    const endpoints=[-1,1].map(side=>c.height*.044*side)
+    const lines=[endpoints.map(y=>project(driver.book.position.clone().set(0,y,0).applyMatrix4(driver.book.matrixWorld)))]
+    // The first triangle of each printed face starts at the sewn edge.
+    // Average the adjoining edges before projection so a physical opening
+    // is sampled in its middle, not on one of its opaque boundaries.
+    const root=(mesh,face,y)=>{
+      const g=mesh.geometry,k=g.index.getX(g.groups[face].start)
+      return mesh.position.clone().fromBufferAttribute(g.attributes.position,k).setY(y).applyMatrix4(mesh.matrixWorld)
+    }
+    const stacks=driver.blocks.map(b=>b.mesh).filter(m=>m.visible)
+      .sort((a,b)=>a.userData.span.lo-b.userData.span.lo)
+    if(stacks.length<(turning?3:opening?2:1))throw Error('缺少应参与检查的纸叠')
+    let gap=0
+    for(let i=1;i<stacks.length;i++){
+      if(stacks[i-1].userData.span.hi!==stacks[i].userData.span.lo)throw Error('装订边界不连续')
+      lines.push(endpoints.map(y=>{
+        const a=root(stacks[i-1],1,y),b=root(stacks[i],0,y)
+        gap=Math.max(gap,a.distanceTo(b))
+        return project(a.lerp(b,.5))
+      }))
+    }
     const seen=new Set()
     let minAlpha=255
-    for(let i=0;i<=steps;i++){
-      const x=Math.floor(a[0]+(b[0]-a[0])*i/steps),y=Math.floor(a[1]+(b[1]-a[1])*i/steps)
-      if(!(x>=0&&x<w&&y>=0&&y<h))throw Error('装订线超出导出区域')
-      const offset=y*w+x
-      seen.add(offset)
-      minAlpha=Math.min(minAlpha,data[4*offset+3])
+    for(const [a,b] of lines){
+      const count=Math.max(1,Math.ceil(2*Math.hypot(b[0]-a[0],b[1]-a[1])))
+      for(let i=0;i<=count;i++){
+        const x=Math.floor(a[0]+(b[0]-a[0])*i/count),y=Math.floor(a[1]+(b[1]-a[1])*i/count)
+        if(!(x>=0&&x<w&&y>=0&&y<h))throw Error('装订线超出导出区域')
+        const offset=y*w+x
+        seen.add(offset)
+        minAlpha=Math.min(minAlpha,data[4*offset+3])
+      }
     }
-    return {a,b,pixels:seen.size,minAlpha,opening,progress,settled}
+    return {lines,gap,pixels:seen.size,minAlpha,opening,progress,settled}
   }
   const src=await new Promise((resolve,reject)=>{
     const r=new FileReader()
@@ -128,11 +150,11 @@ try{
       for(const check of checks){
         const result=await frame.evaluate(pose,check)
         const entry={id,...check,...result}
-        if(errors.length||result.minAlpha<240)throw Error(JSON.stringify({entry,errors}))
+        if(errors.length||result.minAlpha<240||!(result.gap<1e-6))throw Error(JSON.stringify({entry,errors}))
         frames.push(entry)
       }
       await page.close()
-      console.log(sample.pageCount+' 页 · '+checks.length+' 次装订线检查')
+      console.log(sample.pageCount+' 页 · '+(sample.width??150)+' mm 宽 · '+checks.length+' 次装订线检查')
       continue
     }
     await mkdir(dir+'/'+sample.pageCount,{recursive:true})
