@@ -443,6 +443,28 @@ test('滚轮追踪纸面，工具栏缩放保留视心，重置恢复构图',asy
   expect(errors).toEqual([])
 })
 
+test('窄屏斜视下短拖回到原页，长拖仍能完成翻页',async({page})=>{
+  await page.setViewportSize({width:320,height:700})
+  const {read,stable,xy,errors}=await start(page,{
+    opening:180,pageIndex:3,pageHover:0,pageDuration:.3,yaw:10,pitch:5
+  })
+  await stable(3)
+  const [x,y]=xy(.73,.5)
+  for(const distance of [16,112]){
+    await page.mouse.move(x,y)
+    await page.mouse.down()
+    await page.mouse.move(x-distance,y)
+    const {held,progress}=await read()
+    await page.mouse.up()
+    expect(held).toBe(true)
+    expect(progress).toBeGreaterThan(0)
+    if(distance===16)expect(progress).toBeLessThan(.5)
+    else expect(progress).toBeGreaterThan(.5)
+    await stable(distance===16?3:4)
+  }
+  expect(errors).toEqual([])
+})
+
 test('窄屏单指滑动和双指缩放互不触发额外翻页',async({page,context})=>{
   await page.setViewportSize({width:390,height:844})
   const {read,stable,xy,body,errors}=await start(page,{opening:180})

@@ -1,7 +1,7 @@
 import type * as T from 'three'
 import type {BookConfig} from '../../core/schema'
 import {READ_ANGLE} from '../../core/binding'
-import {grabPath,gripWidth} from '../../core/bound/grab'
+import {grabPath,gripWidth,releaseSpeed} from '../../core/bound/grab'
 import type {LeafMotion} from '../../core/bound/motion'
 import {smooth,type Span} from '../../core/bound/section'
 import {panUnit,zoomView,type gripProjection} from './framing'
@@ -106,6 +106,9 @@ export function installInput(host:Host,kit:Kit,store:Store,book:T.Group,motion:L
     if(p.mode==='read'){
       if(p.path&&motion.turn?.held){
         if(time-p.time>90)motion.turn.velocity=0
+        // Only a fresh pickup starts on a stack. Preserve the release
+        // behaviour of a moving page caught partway through its turn.
+        else if(!p.paused)motion.turn.velocity=releaseSpeed(p.last.x-p.start.x,motion.turn.velocity)
         const index=motion.release(cancel,c.pageDuration,reduced.matches)
         if(!superseded&&index!==c.pageIndex)events.onTurn(index)
         request()

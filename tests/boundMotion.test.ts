@@ -1,6 +1,6 @@
 import {describe,expect,it} from 'vitest'
 import {LeafMotion} from '../src/core/bound/motion'
-import {grabPath,gripWidth} from '../src/core/bound/grab'
+import {grabPath,gripWidth,releaseSpeed} from '../src/core/bound/grab'
 import {defaults} from '../src/core/schema'
 
 function invariant(m:LeafMotion){
@@ -249,6 +249,43 @@ describe('embedded reading motion',()=>{
       const path=grabPath(defaults,m,u,(x,y,z)=>width/36*x/(1-z/130),gripWidth(width))
       m.scrub(path(-dir*6),4*dir)
       expect(m.release(false,.85)).toBe(3)
+    }
+  })
+  it('keeps short strokes on their original stack at grazing angles in both directions',()=>{
+    for(const dir of [-1,1])for(const width of [280,320,390,900])for(const yaw of [0,38,61,78]){
+      const m=new LeafMotion(12,3,180)
+      const angle=dir*yaw*Math.PI/180
+      const project=(x:number,_y:number,z:number)=>
+        (x*Math.cos(angle)+z*Math.sin(angle))*width/36
+      m.grab(dir,.65)
+      const path=grabPath(defaults,m,.85,project,gripWidth(width))
+      const from=+(dir<0)
+      const travel=(x:number)=>dir*(path(-dir*x)-from)
+      const samples=Array.from({length:161},(_,n)=>travel(n/4))
+      const steps=samples.slice(1).map((t,i)=>t-samples[i])
+      expect(Math.min(...steps)).toBeGreaterThanOrEqual(0)
+      expect(Math.max(...steps)).toBeLessThanOrEqual(.25/(.26*gripWidth(width))+1e-10)
+      expect(travel(16)).toBeGreaterThan(0)
+      expect(travel(16)).toBeLessThan(.5)
+      m.scrub(path(-dir*16),releaseSpeed(-dir*16,dir*4))
+      expect(m.release(false,.85)).toBe(3)
+      settle(m)
+      expect(m.settled).toBe(3)
+    }
+  })
+  it('eases in flicks by net displacement without accelerating slow gestures',()=>{
+    for(const dir of [-1,1]){
+      const speed=(dx:number,v:number)=>dir*releaseSpeed(-dir*dx,dir*v)
+      expect(speed(16,4)).toBe(0)
+      expect(speed(24,4)).toBeCloseTo(2)
+      expect(speed(24,.2)).toBeCloseTo(.2)
+      expect(speed(32,4)).toBe(4)
+      expect(speed(112,-3)).toBe(-3)
+      const m=new LeafMotion(12,3,180)
+      m.grab(dir,.7)
+      m.scrub(dir>0?.32:.68,releaseSpeed(-dir*44,dir*3))
+      expect(m.release(false,.85)).toBe(3+dir)
+      settle(m)
     }
   })
   it('maps pointer distance monotonically even when the lifted corner turns edge-on',()=>{

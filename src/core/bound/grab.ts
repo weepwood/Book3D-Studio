@@ -1,9 +1,17 @@
 import type {LeafMotion} from './motion'
-import {bindingSection,COLUMNS,clamp01,liftedProgress,traceSheet,type Dimensions,type Section} from './section'
+import {bindingSection,COLUMNS,clamp01,liftedProgress,smooth,traceSheet,type Dimensions,type Section} from './section'
 
 // Keep a usable swipe near the sewn edge where the projected path is tiny.
 // The screen-space bound is independent of which part of the sheet was hit.
 export function gripWidth(width:number){return Math.max(110,Math.min(180,width*.32))}
+
+// A lifted edge seen obliquely can cover a large angle in just a few
+// pointer pixels. Ease in flick momentum separately from the actual drag.
+const shortStroke=16
+export function releaseSpeed(dx:number,speed:number){
+  const limit=4*smooth((Math.abs(dx)-shortStroke)/shortStroke)
+  return Math.max(-limit,Math.min(limit,speed))
+}
 
 // Both axes are strictly increasing. Inverting the same table for the
 // initial contact and every subsequent move keeps a re-grab continuous.
@@ -63,7 +71,7 @@ export function grabPath(c:Dimensions,motion:LeafMotion,materialU:number,
   for(let i=1;i<=steps;i++)append(i/steps,sample(i/steps),3)
   const segments=progress.length-1
   const width=samples[0]-samples[segments]
-  const extent=Math.max(minWidth*.55,width)
+  const extent=Math.max(2*shortStroke+1,minWidth*.55,width)
   const origin=samples[0]
   const distances=[0]
   // At an oblique angle a lifting tip can initially project *away* from
@@ -75,12 +83,19 @@ export function grabPath(c:Dimensions,motion:LeafMotion,materialU:number,
     const d=width>0?origin-samples[i]+(extent-width)*t:extent*t
     distances.push(Math.min(extent-slope*(1-t),Math.max(lo,d)))
   }
-  // Smooth the transition from the grazing-angle clamp to the traced arc.
+  // On a narrow screen the inverse slope alone can still let a short
+  // stroke cross halfway. Reserve half a pixel beyond it from both ends.
+  // Ramp the extra distance in from 30% to 50% so ordinary pickups near
+  // the gutter and the steepest permitted progress per pixel are unchanged.
+  const extra=Math.max(0,shortStroke+.5-slope*.5)
+  const guard=(t:number)=>slope*t+extra*smooth((t-.3)/.2)
   const raw=distances.slice()
   for(let i=1;i<segments;i++){
     const a=progress[i]-progress[i-1],b=progress[i+1]-progress[i]
     const left=(raw[i]-raw[i-1])/a,right=(raw[i+1]-raw[i])/b
+    // Smooth the transition from the grazing-angle clamp to the traced arc.
     if(Math.min(left,right)<2*slope)distances[i]+=(right-left)*a*b/(a+b)*.5
+    if(extra)distances[i]=Math.min(extent-guard(1-progress[i]),Math.max(guard(progress[i]),distances[i]))
   }
   const start=interpolate(progress,distances,turn.p)
   return (dx:number)=>interpolate(distances,progress,start-dx)
