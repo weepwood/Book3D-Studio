@@ -29,7 +29,7 @@ async function start(page:Page,config:Record<string,unknown>={}){
   return {read,stable,count,body,errors,xy,iframe}
 }
 
-test('首次封面与立即编辑并恢复标题后的导出使用相同的原始画布',async({page})=>{
+test('首次封面、恢复标题和重新加载后相同项目的 PNG 保持一致',async({page})=>{
   const {stable,errors}=await start(page)
   await stable(0)
   await page.getByText('材质',{exact:true}).first().click()
@@ -47,8 +47,13 @@ test('首次封面与立即编辑并恢复标题后的导出使用相同的原�
   const changed=await capture()
   await title.fill(initial)
   const restored=await capture()
+  await page.reload()
+  await expect(page.frameLocator('iframe').locator('canvas').first()).toBeVisible({timeout:25000})
+  await expect(page.locator('.original-status')).toHaveCount(0,{timeout:30000})
+  await stable(0)
+  const reloaded=await capture()
   const diff=await page.evaluate(async data=>{
-    const [a,b,c]=await Promise.all(data.map(async base64=>{
+    const [a,b,c,d]=await Promise.all(data.map(async base64=>{
       const img=new Image()
       img.src='data:image/png;base64,'+base64
       await img.decode()
@@ -63,10 +68,11 @@ test('首次封面与立即编辑并恢复标题后的导出使用相同的原�
       for(let i=0;i<a.length;i++)if(Math.abs(a[i]-other[i])>1)n++
       return n
     }
-    return [changes(b),changes(c)]
-  },[original,changed,restored])
+    return [changes(b),changes(c),changes(d)]
+  },[original,changed,restored,reloaded])
   expect(diff[0]).toBeGreaterThan(100)
   expect(diff[1]).toBe(0)
+  expect(diff[2]).toBe(0)
   expect(errors).toEqual([])
 })
 

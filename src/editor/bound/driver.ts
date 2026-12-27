@@ -140,6 +140,10 @@ export class StudioDriver{
     this.blocks.forEach(block=>this.book.add(block.mesh))
     scene.add(this.pivot)
     scene.traverse(obj=>{
+      // The demo eases this highlight into place during loading. In a
+      // demand-driven viewer the last loading frame is arbitrary, so pin
+      // its distance on the same ray before submitting the first image.
+      if((obj as T.SpotLight).isSpotLight)obj.position.set(18,4.05,7.5)
       const light=obj as T.DirectionalLight
       if(light.isDirectionalLight){
         if(light.castShadow){
