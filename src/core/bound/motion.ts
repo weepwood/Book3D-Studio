@@ -45,7 +45,8 @@ export class LeafMotion {
     this.opening=spreadAmount(opening)
   }
   get travelling(){return !!(this.lid||this.turn&&!this.turn.held)}
-  get busy(){return this.travelling||this.hover!==this.hoverGoal}
+  get paused(){return !!(this.turn?.held&&this.turn.travel)}
+  get busy(){return !this.paused&&(this.travelling||this.hover!==this.hoverGoal)}
   get split(){
     const t=this.turn
     return 1+(t?t.lo+(t.hi-t.lo)*t.p:this.settled)
@@ -119,6 +120,16 @@ export class LeafMotion {
       this.hoverGoal=side*amount
     }else this.hoverGoal=0
   }
+  // Pressing the moving sheet freezes its exact curve and queued target.
+  // Only a real drag replaces that curve with a manually scrubbed one.
+  pause(){
+    if(!this.turn?.travel||this.lid||this.lowering)return false
+    this.turn.held=true
+    return true
+  }
+  resume(){
+    if(this.turn?.travel)this.turn.held=false
+  }
   grab(direction:number,grip:number){
     if(this.opening!==1||this.lid)return false
     if(!this.turn){
@@ -154,6 +165,7 @@ export class LeafMotion {
     return this.target
   }
   tick(dt:number,duration:number){
+    if(this.paused)return
     // Complete the packet already in flight before closing. Otherwise
     // two unrelated mesh layouts (page turn and cover lag) can exchange
     // places in mid-air. A reopen can still retarget either movement.

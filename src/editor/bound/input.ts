@@ -12,7 +12,7 @@ export type Host=Window & {
   studioTransform:()=>{view:string,orbit:boolean,pose:Pose}
 }
 type Events={onTurn:(index:number)=>void,onRead:(read:boolean)=>void}
-type Hit={side:number,grip:number,u:number}
+type Hit={side:number,grip:number,u:number,contact?:{row:number,back:boolean}}
 type Point={x:number,y:number}
 type Press={
   start:Point,last:Point,time:number,id:number
@@ -22,6 +22,7 @@ type Press={
   moved:boolean
   initial:number
   unit:number
+  paused:boolean
 }
 export function installInput(host:Host,kit:Kit,store:Store,book:T.Group,motion:LeafMotion,
   config:()=>BookConfig,reduced:MediaQueryList,events:Events,request:(geometry?:boolean)=>void){
@@ -51,7 +52,10 @@ export function installInput(host:Host,kit:Kit,store:Store,book:T.Group,motion:L
     const local=hit.object.worldToLocal(hit.point)
     const face=hit.face?.materialIndex
     const u=hit.uv&&face!==2?(face?1-hit.uv.x:hit.uv.x):1
-    return {side:span.progress>.5?-1:1,grip:Math.min(1,Math.max(-1,20*local.y/config().height)),u}
+    const grip=Math.min(1,Math.max(-1,20*local.y/config().height))
+    const row=hit.uv&&face!==2?2*hit.uv.y-1:grip
+    const contact=span.drag?{row,back:face===2?span.progress>.5:face===1}:undefined
+    return {side:span.progress>.5?-1:1,grip,u,contact}
   }
   function clearHover(){
     if(hover)host.cancelAnimationFrame(hover)
@@ -102,6 +106,9 @@ export function installInput(host:Host,kit:Kit,store:Store,book:T.Group,motion:L
         const index=motion.release(cancel,c.pageDuration,reduced.matches)
         if(!superseded&&index!==c.pageIndex)events.onTurn(index)
         request()
+      }else if(p.paused){
+        motion.resume()
+        request()
       }else if(!cancel&&!p.moved){
         const index=motion.target+p.hit.side
         if(index<0||index>motion.leaves-2)events.onRead(false)
@@ -138,13 +145,14 @@ export function installInput(host:Host,kit:Kit,store:Store,book:T.Group,motion:L
     const c=config(),rotate=orbit()||(!reading()&&c.interaction==='orbit')
     const mode=e.button?'pan':rotate?'rotate':reading()?'read':'cover'
     if(mode==='cover'&&c.interaction!=='click')return
-    const hit=mode==='pan'||mode==='rotate'?{side:0,u:0,grip:0}:hitTest(point)
+    const hit:Hit|undefined=mode==='pan'||mode==='rotate'?{side:0,u:0,grip:0}:hitTest(point)
     if(!hit)return
     const unit=mode==='pan'?panUnit(host.innerHeight,pick(point)?.point.z):0
-    press={id:e.pointerId,start:point,last:point,hit,time:e.timeStamp,mode,moved:false,initial:motion.opening,unit}
+    const paused=mode==='read'&&!!hit.contact&&motion.pause()
+    press={id:e.pointerId,start:point,last:point,hit,time:e.timeStamp,mode,moved:false,initial:motion.opening,unit,paused}
     host.document.body.style.cursor='grabbing'
     if(mode==='read')motion.hint(hit.side,hit.grip,0)
-    if(motion.busy)request()
+    if(paused||motion.busy)request()
   }
   const project=(x:number,y:number,z:number)=>
     vector.set(x,y,z).applyMatrix4(book.matrixWorld).project(camera).x*host.innerWidth/2
@@ -176,7 +184,7 @@ export function installInput(host:Host,kit:Kit,store:Store,book:T.Group,motion:L
     if(p.mode==='read'){
       if(!p.path){
         if(Math.abs(dx)<4||!motion.grab(p.hit.side,p.hit.grip))return
-        p.path=grabPath(config(),motion,p.hit.u,project,Math.min(180,host.innerWidth*.5))
+        p.path=grabPath(config(),motion,p.hit.u,project,Math.min(180,host.innerWidth*.5),p.hit.contact)
       }
       const progress=p.path(dx)
       const last=motion.turn!

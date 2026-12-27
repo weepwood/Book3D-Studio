@@ -173,6 +173,24 @@ test('延迟解码不闪白、不提前改页码，导出只等待当前跨页',
   expect(errors).toEqual([])
 })
 
+test('按住在途纸页立即停下，未拖动时松手只完成原来的一次翻页',async({page})=>{
+  const {read,stable,count,xy,errors}=await start(page,{opening:180,pageDuration:2})
+  await stable(0)
+  await page.getByRole('button',{name:'下一页',exact:true}).click()
+  await expect.poll(async()=>(await read()).progress??0,{intervals:[25,50]}).toBeGreaterThan(.04)
+  await page.mouse.move(...xy(.66,.53))
+  await page.mouse.down()
+  await expect.poll(read).toMatchObject({held:true,idle:true,settled:0,target:1})
+  const {progress,frame}=await read()
+  expect(progress).toBeGreaterThan(0)
+  await page.waitForTimeout(420)
+  expect(await read()).toMatchObject({progress,frame,held:true})
+  await page.mouse.up()
+  await stable(1)
+  await expect(count).toHaveText('2–3 / 12')
+  expect(errors).toEqual([])
+})
+
 test('抓住正在翻动的纸页时，较新的导航命令优先于松手回退',async({page})=>{
   const {read,stable,count,xy,errors}=await start(page,{opening:180,pageDuration:1.7})
   const next=page.getByRole('button',{name:'下一页',exact:true})

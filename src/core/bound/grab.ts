@@ -4,9 +4,11 @@ import {bindingSection,COLUMNS,clamp01,traceSheet,type Dimensions} from './secti
 // Project the grabbed material point through a sweep once per gesture.
 // Bound the inverse slope from both ends where the sheet turns edge-on.
 export function grabPath(c:Dimensions,motion:LeafMotion,materialU:number,
-  project:(x:number,y:number,z:number)=>number,minWidth:number){
+  project:(x:number,y:number,z:number)=>number,minWidth:number,contact?:{row:number,back:boolean}){
   const turn=motion.turn!
-  const row=turn.grip,face=turn.drag>0?0:1
+  // A returning packet can be caught by its other face, at a different
+  // height from the corner that originally set its twist.
+  const row=contact?.row??turn.grip,back=contact?.back??(turn.drag<0)
   const trace=new Float64Array(COLUMNS*3)
   const u=Math.max(.5,materialU)
   const segments=32
@@ -14,7 +16,7 @@ export function grabPath(c:Dimensions,motion:LeafMotion,materialU:number,
     const progress=i/segments
     const b=bindingSection(c,1,turn.lo+1+(turn.hi-turn.lo)*progress)
     const span={...turn,progress,lift:0,lo:turn.lo+1,hi:turn.hi+1}
-    traceSheet(b,span,face?span.hi:span.lo,row,trace)
+    traceSheet(b,span,back?span.hi:span.lo,row,trace)
     let j=3
     while(j<trace.length-3&&trace[j+2]<u)j+=3
     const f=clamp01((u-trace[j-1])/(trace[j+2]-trace[j-1]))
