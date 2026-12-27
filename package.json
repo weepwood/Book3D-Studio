@@ -8,6 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "bench:load": "node scripts/studio-load.mjs",
     "bench:studio": "node scripts/studio-benchmark.mjs",
     "bench:input": "node scripts/studio-response.mjs",
     "bench:drag": "node scripts/studio-drag.mjs",
