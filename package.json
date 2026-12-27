@@ -10,6 +10,7 @@
     "test": "vitest run",
     "bench:studio": "node scripts/studio-benchmark.mjs",
     "test:binding": "vitest run --mode sweep tests/boundGeometry.test.ts tests/boundFraming.test.ts",
+    "test:binding:stress": "vitest run --mode stress tests/boundGeometry.test.ts",
     "preview": "vite preview",
     "test:browser": "playwright test"
   },

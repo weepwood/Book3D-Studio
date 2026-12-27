@@ -240,3 +240,58 @@ if(import.meta.env.MODE==='sweep'){
     }
   })
 }
+
+// Reproduce the same near-contact, reversal and partial-opening poses on
+// every run. Keep this longer scan separate from the pull-request smoke job.
+if(import.meta.env.MODE==='stress'){
+  let seed=7632
+  const random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296}
+  const pick=<T>(...items:T[])=>items[Math.floor(random()*items.length)]
+  const range=(a:number,b:number)=>pick(a,b,a+(b-a)*random())
+  const generate=()=>{
+    const c:BookConfig={
+      ...defaults,width:range(90,250),height:range(120,320),thickness:range(8,80),
+      boardThickness:range(.8,3),pageCount:pick(2,3,7,12,39,40),pageInset:range(1,4),
+      pageCurl:range(0,1),pageCorner:range(0,1),coverFlex:range(0,1),
+      pageCoupling:range(0,1),cornerRadius:range(0,4),spineStyle:pick('rounded','square') as BookConfig['spineStyle']
+    }
+    const n=Math.ceil(c.pageCount/2),dir=pick(-1,1)
+    const start=Math.floor(n*random())+(dir<0?1:0)
+    const end=dir===1?pick(start+1,n):pick(start-1,0)
+    const m=new LeafMotion(c.pageCount,start,180)
+    const mode=pick('mixed','turn','near','angle','hover','leave','hoverReversed','hoverClose','interrupt')
+    const hand=range(-1,1)
+    if(mode.startsWith('hover')||mode==='leave'){
+      m.hint(dir,hand,.18*random())
+      m.tick(.4,.85)
+      if(mode==='leave'){m.hint(0,0,0);m.tick(.09,.85)}
+      if(mode==='hoverReversed'){
+        m.sync(c.pageCount,Math.min(n,Math.max(0,start-dir)),180,.85)
+        m.tick(random()*.06,.85)
+      }
+      if(mode==='hoverClose'){m.sync(c.pageCount,start,0,.85);m.tick(random()*.2,.85)}
+    }else if(mode==='angle'){
+      m.opening=pick(.0003,.01,random(),.99,.9999)
+    }else{
+      m.sync(c.pageCount,end,180,.85)
+      m.turn!.grip=hand
+      m.turn!.p=mode==='near'?pick(.000003,.00002,.0001,.0005,.99998,.9999,.9997):random()
+      if(mode==='mixed')m.opening=random()
+      if(mode==='interrupt'){m.sync(c.pageCount,end,0,.85);m.tick(.48*random(),.85)}
+    }
+    return {c,m,mode}
+  }
+  const poses=Array.from({length:1800},generate)
+  for(let start=0;start<poses.length;start+=50){
+    it('scans binding stress poses '+start+'–'+(start+49),async()=>{
+      let pairs=0
+      for(let i=start;i<start+50;i++){
+        if(i%5===0)await new Promise(resolve=>setTimeout(resolve,0))
+        const {c,m,mode}=poses[i]
+        try{pairs+=inspect(c,m)}
+        catch(error){console.error({i,mode,c,m});throw error}
+      }
+      console.log({start,interMeshCandidates:pairs})
+    },90000)
+  }
+}
