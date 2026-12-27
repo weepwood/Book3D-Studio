@@ -38,7 +38,10 @@ export function scanMeshContacts(meshes:{name:string;geometry:T.BufferGeometry;a
  for(let i=0;i<trees.length;i++)for(let j=i+1;j<trees.length;j++){
  const a=trees[i],b=trees[j];if(!a.active&&!b.active&&!(/cover/i.test(a.name)&&/page block/i.test(b.name)||/cover/i.test(b.name)&&/page block/i.test(a.name)))continue;if(!a.geometry.boundingBox!.intersectsBox(b.geometry.boundingBox!))continue
  const local={touch:0,penetration:0,coplanar:0,binding:0,support:0};a.tree.bvhcast(b.tree,identity,{intersectsTriangles(t,u,i,j){tested++;const kind=triangleContact(t,u,1e-6);if(kind!=='none'){
- const line=new T.Line3();const hit=kind!=='coplanar'&&t.intersectsTriangle(u,line);const point=hit?line.getCenter(new T.Vector3()).toArray():null
+ // A shared edge needs no intersection point unless a sewing band was
+ // requested. Coplanar neighbours have no unique intersection line.
+ const locate=kind==='penetration'||(kind==='touch'&&bindingWidth>0)
+ const line=new T.Line3();const hit=locate&&t.intersectsTriangle(u,line);const point=hit?line.getCenter(new T.Vector3()).toArray():null
  const face=(m:typeof a,id:number)=>m.geometry.groups.find(g=>id*3>=g.start&&id*3<g.start+g.count)?.materialIndex
  const support=kind==='coplanar'&&isSupportPair(a.name,face(a,a.tree.resolveTriangleIndex(i)),b.name,face(b,b.tree.resolveTriangleIndex(j)))&&t.getNormal(new T.Vector3()).dot(u.getNormal(new T.Vector3()))<-.999
  const category=support?'support':kind==='touch'&&point&&isBindingContact(a.name,b.name,point,rootX,bindingWidth)?'binding':kind

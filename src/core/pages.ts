@@ -8,7 +8,7 @@ import {createChunkGeometry} from './stackGeometry'
 import {PRESS_SCENE} from './referenceScene'
 import {applyPaperShading} from './paperShading'
 import {paperEdgeTexture} from './paperEdge'
-export const READ_ANGLE=175
+export {READ_ANGLE} from './binding'
 export const clamp01=(n:number)=>Math.min(1,Math.max(0,n))
 export const leafCount=(c:Pick<BookConfig,'pageCount'|'pageImages'>)=>Math.ceil(Math.max(2,c.pageCount,c.pageImages.length)/2)
 export function pageFaces(index:number,count:number){return {left:index>0?index*2-1:-1,right:index<count?index*2:-1}}

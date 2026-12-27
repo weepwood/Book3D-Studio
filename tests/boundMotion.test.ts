@@ -1,0 +1,114 @@
+import {describe,expect,it} from 'vitest'
+import {LeafMotion} from '../src/core/bound/motion'
+import {grabPath} from '../src/core/bound/grab'
+import {defaults} from '../src/core/schema'
+
+function invariant(m:LeafMotion){
+  const spans=m.spans(defaults.pageCoupling)
+  let edge=0,progress=1
+  for(const span of spans){
+    if(span.lo!==edge||span.hi<=edge||span.progress>progress||span.progress<0)throw Error(JSON.stringify(spans))
+    edge=span.hi
+    progress=span.progress
+  }
+  expect(edge).toBe(m.leaves)
+  expect(m.opening).toBeGreaterThanOrEqual(0)
+  expect(m.opening).toBeLessThanOrEqual(1)
+}
+function settle(m:LeafMotion,dt=1/60,duration=.85){
+  let elapsed=0
+  while(m.busy&&elapsed<5){
+    m.tick(dt,duration)
+    elapsed+=dt
+    invariant(m)
+  }
+  expect(m.busy).toBe(false)
+  expect(m.turn).toBeUndefined()
+  expect(m.target).toBe(m.settled)
+  return elapsed
+}
+describe('embedded reading motion',()=>{
+  it('moves one contiguous packet with identical timing at different refresh rates',()=>{
+    for(const hz of [12,30,60,120,144]){
+      for(const duration of [.3,.85,2]){
+        const m=new LeafMotion(39,2,180)
+        m.sync(39,17,180,duration)
+        const frames=Math.round(duration*hz*.5)
+        m.tick(frames/hz,duration)
+        expect(m.spans(.3).map(s=>[s.lo,s.hi])).toEqual([[0,3],[3,18],[18,22]])
+        expect(m.turn?.p).toBeCloseTo(.5,0)
+        const elapsed=frames/hz+settle(m,1/hz,duration)
+        expect(elapsed).toBeLessThanOrEqual(duration+1/hz+1e-8)
+        expect(m.settled).toBe(17)
+      }
+    }
+  })
+  it('preserves position on reversal, changes target while turning and converges',()=>{
+    const m=new LeafMotion(40,1,180)
+    m.sync(40,13,180,.85)
+    m.tick(.33,.85)
+    const before=m.spans(.45)
+    m.sync(40,0,180,.85)
+    expect(m.spans(.45)).toEqual(before)
+    for(let i=0;i<120;i++){
+      m.sync(40,i*7%21,180,.85)
+      m.tick(1/48,.85)
+      invariant(m)
+    }
+    m.sync(40,7,180,.85)
+    settle(m)
+    expect(m.settled).toBe(7)
+  })
+  it('cancels a held sheet, accepts a flick and permits grabbing it again',()=>{
+    const m=new LeafMotion(12,0,180)
+    expect(m.grab(-1,1)).toBe(false)
+    m.grab(1,.9);m.scrub(.85,3)
+    expect(m.release(true,.85)).toBe(0)
+    settle(m)
+    expect(m.settled).toBe(0)
+    m.grab(1,-.5);m.scrub(.32,3)
+    expect(m.release(false,.85)).toBe(1)
+    m.tick(.1,.85)
+    const p=m.turn?.p
+    expect(m.grab(1,-.8)).toBe(true)
+    expect(m.turn?.p).toBe(p)
+    m.scrub(.28,0)
+    expect(m.release(false,.85)).toBe(0)
+    settle(m)
+  })
+  it('releases hover at either boundary and keeps both endpapers',()=>{
+    for(const i of [0,1,2]){
+      const m=new LeafMotion(3,i,180)
+      m.hint(i===2?-1:1,.9,.2);settle(m)
+      expect(m.spans(.45)).toHaveLength(3)
+      m.hint(0,0,0);settle(m)
+      expect(m.spans(.45).map(s=>[s.lo,s.hi])).toEqual([[0,i+1],[i+1,4]])
+    }
+  })
+  it('preserves the curve when interrupted and snaps on reduced motion or a new binding',()=>{
+    const m=new LeafMotion(40,10,0)
+    m.sync(40,10,180,.85);m.tick(.42,.85)
+    const opened=m.opening
+    m.sync(40,10,40,.85)
+    expect(m.opening).toBe(opened)
+    settle(m);expect(m.opening).toBeCloseTo(40/180,8)
+    m.sync(40,10,180,.85,true)
+    m.sync(40,20,180,.85);m.tick(.4,.85)
+    m.sync(3,2,180,.85)
+    expect(m.spans(.45).at(-1)?.hi).toBe(4)
+    m.sync(3,0,0,.85,true)
+    expect([m.opening,m.busy,m.settled]).toEqual([0,false,0])
+  })
+  it('maps pointer distance monotonically even when the lifted corner turns edge-on',()=>{
+    const m=new LeafMotion(12,3,180)
+    for(const dir of [-1,1]){
+      m.grab(dir,.95)
+      const path=grabPath(defaults,m,.89,(x,y,z)=>20*x/(1-z/130),120)
+      expect(path(0)).toBeCloseTo(dir===1?0:1)
+      const dx=Array.from({length:101},(_,i)=>path(i*16-800))
+      expect(dx.slice().sort((a,b)=>b-a)).toEqual(dx)
+      expect([dx[0],dx.at(-1)]).toEqual([1,0])
+      m.release(true,.85,true)
+    }
+  })
+})

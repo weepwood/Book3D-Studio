@@ -1,0 +1,210 @@
+import {clamp01, smooth, type Span} from './section'
+import {boundLeaves,READ_ANGLE} from '../binding'
+
+type Travel={start:number,end:number,elapsed:number,seconds:number,speed:number}
+type Turn={lo:number,hi:number,p:number,velocity:number,grip:number,drag:number,held:boolean,travel?:Travel}
+
+function travel(start:number,end:number,seconds:number,speed=0):Travel{
+  // Bound the Hermite tangent so a reversal can brake without pushing a
+  // packet through the neighbouring stack.
+  const clearance=speed>0?1-start:start
+  const bounded=Math.sign(speed)*Math.min(Math.abs(speed),3*clearance/seconds)
+  return {start,end,elapsed:0,seconds,speed:bounded}
+}
+function value(t:Travel){
+  const u=clamp01(t.elapsed/t.seconds)
+  return t.start+(t.end-t.start)*smooth(u)+t.speed*t.seconds*u*(1-u)**2
+}
+function speed(t:Travel){
+  const u=clamp01(t.elapsed/t.seconds)
+  return (t.end-t.start)*6*u*(1-u)/t.seconds+t.speed*(1-u)*(1-3*u)
+}
+
+export function spreadAmount(opening:number){return opening>=READ_ANGLE?1:clamp01(opening/180)}
+
+// The integer cursor counts *printed* leaves. Material ranges include a
+// flyleaf at either end. Only one contiguous packet can leave the stacks at
+// a time. Pending input changes its destination, never the material in flight.
+export class LeafMotion {
+  settled:number
+  target:number
+  leaves:number
+  opening:number
+  private lid?:Travel
+  private closingIndex?:number
+  turn?:Turn
+  private hover=0
+  private hoverGoal=0
+  private grip=-.65
+  private nextGrip=-.65
+  private fast=false
+  constructor(count:number,index:number,opening:number){
+    this.leaves=boundLeaves(count)
+    this.target=this.settled=index
+    this.opening=spreadAmount(opening)
+  }
+  get busy(){return !!(this.lid||this.turn&&!this.turn.held||this.hover!==this.hoverGoal)}
+  get split(){
+    const t=this.turn
+    return 1+(t?t.lo+(t.hi-t.lo)*t.p:this.settled)
+  }
+  private begin(duration:number,grip:number){
+    if(this.target===this.settled||this.turn)return
+    const lo=Math.min(this.target,this.settled),hi=Math.max(this.target,this.settled)
+    const p=+(this.settled===hi)
+    this.turn={lo,hi,p,velocity:0,grip,drag:p?-1:1,held:false,travel:travel(p,1-p,duration)}
+    this.hoverGoal=0
+  }
+  private aim(end:number,duration:number){
+    const t=this.turn!
+    t.held=false
+    const time=duration*Math.max(.2,Math.sqrt(Math.abs(end-t.p)))
+    t.travel=travel(t.p,end,time,t.velocity)
+  }
+  sync(count:number,index:number,opening:number,duration:number,reduce=false){
+    const leaves=boundLeaves(count),amount=spreadAmount(opening)
+    this.closingIndex=undefined
+    if(leaves!==this.leaves||reduce){
+      this.leaves=leaves
+      this.settled=this.target=index
+      this.turn=undefined
+      this.hover=this.hoverGoal=0
+      if(reduce){this.lid=undefined;this.opening=amount;return}
+    }
+    if((this.lid?.end??this.opening)!==amount){
+      this.lid=travel(this.opening,amount,.82*Math.max(.22,Math.sqrt(Math.abs(amount-this.opening))),this.lid?speed(this.lid):0)
+      this.hoverGoal=0
+    }
+    if(amount<1||this.opening===0){
+      if(this.turn&&this.opening>0){
+        this.aim(+(index===this.turn.hi),Math.min(.48,duration))
+        this.closingIndex=index
+      }else{
+        this.settled=index
+        this.turn=undefined
+      }
+      this.target=index
+      this.hover=this.hoverGoal=0
+      return
+    }
+    if(index===this.target)return
+    this.target=index
+    if(!this.turn){
+      this.begin(duration,this.nextGrip)
+    }else{
+      const t=this.turn
+      this.fast=true
+      const end=+(index>=(t.hi+t.lo)*.5)
+      this.aim(end,duration*.58)
+    }
+    this.nextGrip=-.65
+  }
+  moveCover(amount:number){
+    if(this.turn)return
+    this.lid=undefined
+    this.opening=clamp01(amount)
+  }
+  hint(side:number,grip:number,amount:number){
+    if(this.turn||this.opening!==1||this.lid)return
+    if(side && (side>0?this.settled<this.leaves-2:this.settled>0)){
+      this.grip=grip
+      this.nextGrip=grip
+      this.hoverGoal=side*amount
+    }else this.hoverGoal=0
+  }
+  grab(direction:number,grip:number){
+    if(this.opening!==1||this.lid)return false
+    if(!this.turn){
+      const other=this.settled+direction
+      if(other<0||other>this.leaves-2)return false
+      const p=+(direction<0)
+      this.turn={lo:Math.min(this.settled,other),hi:Math.max(this.settled,other),p,velocity:0,grip,drag:direction,held:true}
+    }else{
+      this.turn.held=true
+      this.turn.travel=undefined
+    }
+    this.hoverGoal=0
+    this.fast=false
+    return true
+  }
+  scrub(p:number,velocity:number){
+    if(!this.turn?.held)return
+    this.turn.p=clamp01(p)
+    this.turn.velocity=velocity
+  }
+  release(cancel:boolean,duration:number,reduced=false){
+    const t=this.turn
+    if(t?.held){
+      const end=cancel?+(this.settled===t.hi):+(t.p+Math.max(-.24,Math.min(.24,t.velocity*.105))>=.5)
+      this.target=end?t.hi:t.lo
+      if(reduced){
+        this.settled=this.target
+        this.turn=undefined
+      }else this.aim(end,duration*.8)
+    }
+    return this.target
+  }
+  tick(dt:number,duration:number){
+    if(this.lid){
+      const t=this.lid
+      t.elapsed+=dt
+      this.opening=value(t)
+      if(t.elapsed>=t.seconds){this.opening=t.end;this.lid=undefined}
+    }
+    const t=this.turn
+    if(t?.travel&&!t.held){
+      const curve=t.travel
+      curve.elapsed+=dt
+      t.p=value(curve)
+      t.velocity=speed(curve)
+      if(curve.elapsed>=curve.seconds){
+        this.settled=curve.end?t.hi:t.lo
+        this.turn=undefined
+        if(this.closingIndex!==undefined){
+          this.settled=this.closingIndex
+          this.closingIndex=undefined
+        }else this.begin(duration*(this.fast?.62:1),this.nextGrip)
+        this.fast=false
+      }
+    }
+    if(this.hover!==this.hoverGoal){
+      this.hover+=(this.hoverGoal-this.hover)*(1-Math.exp(-dt*24))
+      if(Math.abs(this.hover-this.hoverGoal)<.0005)this.hover=this.hoverGoal
+    }
+  }
+  spans(coupling:number):Span[]{
+    const list:Span[]=[]
+    function append(lo:number,hi:number,progress:number,drag=0,grip=0,lift=0){
+      if(hi<=lo)return
+      progress=clamp01(progress+lift*.022)
+      // Adjacent sheets at either stop form one volume. Do not leave two
+      // coincident internal faces on the first/last frame of a turn.
+      const prev=list.at(-1)
+      if(prev&&prev.progress===progress&&(progress===0||progress===1)&&!lift&&!prev.lift){
+        prev.hi=hi
+        prev.grip=prev.drag=0
+      }else list.push({lo,hi,progress,drag,grip,lift})
+    }
+    const n=this.leaves,k=this.settled+1
+    const t=this.turn
+    if(!this.opening)append(0,n,0)
+    else if(t){
+      append(0,t.lo+1,1)
+      append(t.lo+1,t.hi+1,t.p,t.drag,t.grip,this.hover*(t.drag===1?1-t.p:t.p))
+      append(t.hi+1,n,0)
+    }else if(this.hover){
+      const i=this.hover>0?k:k-1
+      append(0,i,1)
+      append(i,i+1,+(this.hover<0),0,this.grip,this.hover)
+      append(i+1,n,0)
+    }else{
+      const lag=(1-coupling)*.25*Math.sin(this.opening*Math.PI)
+      if(lag>.0001&&k>1){
+        append(0,1,1)
+        append(1,k,1-lag)
+      }else append(0,k,1)
+      append(k,n,0)
+    }
+    return list
+  }
+}

@@ -1,5 +1,7 @@
 import type {BookConfig} from './schema'
 
+export const READ_ANGLE=175
+
 // Two printed faces per leaf, plus one physical endpaper at either end.
 // Studio's short-book stock and binding allowance are preview dimensions in mm.
 export const boundLeaves=(pages:number)=>Math.ceil(pages/2)+2

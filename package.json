@@ -8,6 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:binding": "vitest run --mode sweep tests/boundGeometry.test.ts",
     "preview": "vite preview",
     "test:browser": "playwright test"
   },
