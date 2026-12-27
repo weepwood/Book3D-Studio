@@ -474,21 +474,27 @@ if(import.meta.env.MODE==='stress'){
     {pageCount:12,thickness:8.83},
     {pageCount:40,width:250,height:120,thickness:8,boardThickness:3},
     {pageCount:40,width:90,height:320,thickness:8,boardThickness:3},
+    {pageCount:40,width:250,height:320,thickness:25,boardThickness:2},
     {pageCount:40,width:250,height:270,thickness:40,boardThickness:2},
+    {pageCount:40,width:250,height:270,thickness:80,boardThickness:2},
     {pageCount:40,width:150,height:270,thickness:60,boardThickness:3}
   ]){
     const c={...defaults,...sample,pageCurl:1,pageCorner:1,coverFlex:1,pageInset:3}
     const n=Math.ceil(c.pageCount/2)
     it('sweeps an oblique pickup on '+[c.width,c.height,c.thickness,c.pageCount].join('/'),async()=>{
       const {verify,report}=contactRun(c)
-      for(const dir of [1,-1])for(const [u,hand,lift] of [[.216,-1,0],[.63,1,0],[.84,-1,.18]]){
-        const start=hand>0?0:n-1
+      const pickups=[
+        [.216,-1,0,.75,n-1],[.63,1,0,.75,0],[.84,-1,.18,.75,n-1],
+        [.63,-1,0,.75,Math.floor(n/2)],[.84,-1,.18,1.5,0],[.90,1,0,1.5,n-1]
+      ]
+      for(const dir of [1,-1])for(const [u,hand,lift,ratio,start] of pickups){
         const m=new LeafMotion(c.pageCount,dir>0?start:n-start,180)
         if(lift){m.hint(dir,hand,lift);m.tick(.6,.85)}
         m.grab(dir,hand)
-        grabPath(c,m,u,(x,_y,z)=>20*x+dir*15*z,180)
+        grabPath(c,m,u,(x,_y,z)=>20*(x+dir*ratio*z),180)
         expect(m.turn!.pressure?.u).toBe(u)
-        for(const d of [.001,.034,.04,.065,.085,.12,.2,.28,.38,.46,.5,.61,.72,.82]){
+        if(ratio>1)expect(m.turn!.pressure?.roll).toBe(1)
+        for(const d of [.001,.034,.04,.065,.085,.12,.2,.28,.38,.39,.46,.5,.52,.55,.61,.63,.72,.82]){
           m.scrub(dir>0?d:1-d,0)
           verify(m)
         }

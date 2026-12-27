@@ -12,7 +12,9 @@ const samples=pickup?[
   {pageCount:2,pageIndex:0,width:250,height:120,boardThickness:3,thickness:8},
   {pageCount:3,pageIndex:1,width:90,height:320,boardThickness:3,thickness:8,spineStyle:'square'},
   {pageCount:12,pageIndex:3,thickness:8.83,pageCurl:.72,pageCorner:.65,coverFlex:.28,pageInset:2.5},
+  {pageCount:40,pageIndex:19,width:250,height:320,boardThickness:2,thickness:25},
   {pageCount:40,pageIndex:0,width:250,height:270,boardThickness:2,thickness:40},
+  {pageCount:40,pageIndex:10,width:250,height:270,boardThickness:2,thickness:80},
   {pageCount:40,pageIndex:19,width:150,height:270,boardThickness:3,thickness:60,spineStyle:'square'}
 ].map(c=>({autoThickness:false,pageCurl:1,pageCorner:1,coverFlex:1,pageInset:3,...c})):[
   {pageCount:2,pageIndex:0,title:'Field Journal',spineStyle:'square',coverColor:'#76392e',inkColor:'#ead5a5'},
@@ -30,17 +32,19 @@ const views=['front','back','spine','side','top','oblique','perspective']
 // as the inspection camera moves, including behind the book.
 const held=[
   [.3,.84,1,1,.18],[3.4,.63,.91,-1,0],[8.5,.63,.967,-1,0],[20,.5,1,1,0],
-  [38,.66,1,-1,0],[39.5,.72,1,-1,0],[61,.84,1,.25,.18],[82,.84,1,-1,0]
+  [32,.84,1,0,0,1],[38,.66,1,-1,0],[39,.82,1,-1,0,1],[39.5,.72,1,-1,0],
+  [44,.84,1,-1,.18,1],[52,.63,1,-1,0],[55,.84,1,-1,0,.5],
+  [61,.84,1,.25,.18],[63,.9,1,1,0,1],[82,.84,1,-1,0]
 ]
 const checks=pickup?views.flatMap(direction=>[1,-1].flatMap(drag=>
-  held.map(([percent,u,load,grip,lift])=>({mode:'pickup',direction,percent,drag,u,load,grip,lift}))
+  held.map(([percent,u,load,grip,lift,roll])=>({mode:'pickup',direction,percent,drag,u,load,grip,lift,roll}))
 )):views.flatMap(direction=>[
   ...steps.map(percent=>({mode:'open',direction,percent})),
   ...[.5,25,50,75,99.5].map(percent=>({mode:'turn',direction,percent})),
   {mode:'packet',direction,percent:50}
 ])
 
-async function pose({mode,percent,direction,drag=1,u,load,grip=-.92,lift=0}){
+async function pose({mode,percent,direction,drag=1,u,load,grip=-.92,lift=0,roll}){
   const driver=window.studioDriver,m=driver.motion,c=driver.c
   const angle=mode==='open'?percent*1.8:180
   const turning=mode!=='open'&&percent>0
@@ -62,7 +66,7 @@ async function pose({mode,percent,direction,drag=1,u,load,grip=-.92,lift=0}){
     }else{
       if(lift){m.hint(drag,grip,lift);m.tick(1,c.pageDuration)}
       if(!m.grab(drag,grip))throw Error('无法抓取纸页')
-      if(mode==='pickup')m.turn.pressure={u,load}
+      if(mode==='pickup')m.turn.pressure={u,load,roll}
     }
     m.scrub(p,0)
     if(percent===100)m.release(false,c.pageDuration,true)
@@ -131,7 +135,8 @@ async function pose({mode,percent,direction,drag=1,u,load,grip=-.92,lift=0}){
     if(stacks.length<minimum||stacks.length!==m.spans(c.pageCoupling).length)throw Error('异常纸叠数量')
     if(mode==='pickup'){
       const span=stacks[1].userData.span
-      if(span.drag!==drag||span.pressure?.u!==u||span.pressure.load!==load)throw Error('纸页受力状态丢失')
+      if(span.drag!==drag||span.pressure?.u!==u||span.pressure.load!==load||span.pressure.roll!==roll)
+        throw Error('纸页受力状态丢失')
     }
     let gap=0
     for(let i=1;i<stacks.length;i++){
