@@ -35,17 +35,19 @@ export function installInput(host:Host,kit:Kit,store:Store,book:T.Group,motion:L
   const midpoint=(a:Point,b:Point)=>({x:(a.x+b.x)/2,y:(a.y+b.y)/2})
   let press:Press|undefined,pinch:{length:number,center:Point,unit:number}|undefined
   let hover=0,hoverPoint:Point|undefined
-  function pick(p:Point,paperOnly=false){
+  function pick(p:Point){
     mouse.set(p.x/host.innerWidth*2-1,1-p.y/host.innerHeight*2)
     ray.setFromCamera(mouse,camera)
-    const meshes=book.children.filter(node=>node.visible&&(node.userData.span||!paperOnly))
+    const meshes=book.children.filter(node=>node.visible)
     return ray.intersectObjects(meshes,true)[0]
   }
   function hitTest(p:Point):Hit|undefined{
-    const hit=pick(p,reading())
+    // The jacket occludes the text block from the back. Filtering for
+    // paper before the raycast would let clicks penetrate the boards.
+    const hit=pick(p)
     if(!hit)return
     const span=hit.object.userData.span as Span|undefined
-    if(!span)return {side:0,grip:0,u:1}
+    if(!span)return reading()?undefined:{side:0,grip:0,u:1}
     const local=hit.object.worldToLocal(hit.point)
     const face=hit.face?.materialIndex
     const u=hit.uv&&face!==2?(face?1-hit.uv.x:hit.uv.x):1

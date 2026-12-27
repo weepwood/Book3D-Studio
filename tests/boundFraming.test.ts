@@ -3,7 +3,8 @@ import {describe,it,expect} from 'vitest'
 import {Euler,Matrix4,Object3D,PerspectiveCamera,Vector3} from 'three'
 import {defaults,type BookConfig} from '../src/core/schema'
 import {LeafMotion} from '../src/core/bound/motion'
-import {bindingSection,smooth} from '../src/core/bound/section'
+import {grabPath} from '../src/core/bound/grab'
+import {bindingSection,COLUMNS,smooth} from '../src/core/bound/section'
 import {blockRows,blockSlot,makeBlock} from '../src/core/bound/block'
 import {makeJacket} from '../src/core/bound/jacket'
 import {alignCamera,fitBook,panUnit,placeBook,tableZ,zoomView} from '../src/editor/bound/framing'
@@ -22,6 +23,43 @@ const views=[[894,766],[490,766],[390,690],[320,580],[970,425],[1440,860],[590,8
 })
 const divisions=import.meta.env.MODE==='sweep'?40:4
 describe('default camera and toolbar clearance',()=>{
+  it('keeps a dragged point on the actual mesh under the horizontal pointer path in both directions',()=>{
+    const view=views[0],pivot=new Object3D(),v=new Vector3()
+    const blocks=blockRows.map(n=>makeBlock(n))
+    pivot.rotation.set(-8*Math.PI/180,0,0,'YXZ')
+    const rotation=new Matrix4().makeRotationFromEuler(pivot.rotation)
+    const project=(x:number,y:number,z:number)=>
+      v.set(x,y,z).applyMatrix4(pivot.matrixWorld).project(view.camera).x*view.width/2
+    for(const sample of [cases[0],cases[1],cases[5]])for(const dir of [-1,1])for(const row of [1,6,11]){
+      const c={...defaults,...sample}
+      const m=new LeafMotion(c.pageCount,Math.floor(c.pageCount/4),180)
+      const col=COLUMNS-4,grip=row/6-1
+      const locate=()=>{
+        const b=bindingSection(c,1,m.split),spans=m.spans(c.pageCoupling)
+        const surfaces=spans.map((span,i)=>{
+          const block=blocks[blockSlot(i,spans.length)]
+          block.update(b,span)
+          return block.position
+        })
+        placeBook(pivot,fitBook(b,view,rotation,true,surfaces),{zoom:1,panX:0,panY:0})
+        pivot.updateMatrixWorld()
+        const slot=spans.length===3?1:dir===1?2:0
+        const count=blockRows[slot],r=slot===1?row:0
+        const p=blocks[slot].position,k=3*((r+(dir<0?count:0))*COLUMNS+col)
+        return project(p[k],slot===1?p[k+1]:grip*b.pageHeight*.5,p[k+2])
+      }
+      const initial=locate()
+      const u=blocks[0].uv[2*col]
+      m.grab(dir,grip)
+      const path=grabPath(c,m,u,project,180)
+      for(const x of [.15,.27,.36,.49,.62,.74,.86]){
+        const dx=-dir*2*Math.abs(initial)*x
+        m.scrub(path(dx),dir)
+        expect(Math.abs(locate()-initial-dx)).toBeLessThan(3)
+      }
+    }
+  })
+
   it('keeps the picked point under a pinch across depth, pan, zoom and both lens limits',()=>{
     const screen={innerWidth:1360,innerHeight:850},camera=new PerspectiveCamera(),pivot=new Object3D()
     const fit={scale:1.6,x:1.4,y:-2.5}

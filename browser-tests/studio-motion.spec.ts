@@ -287,6 +287,28 @@ test('减少动态效果即时落页，上下文恢复后可以继续阅读',asy
   expect(errors).toEqual([])
 })
 
+test('背视点击与拖动不会穿过封壳抓住内页',async({page})=>{
+  const {read,body,stable,xy,errors}=await start(page,{
+    opening:180,pageCount:40,pageIndex:10,thickness:60,autoThickness:false
+  })
+  const select=async(view:string)=>{
+    await choose(page.getByRole('combobox',{name:'视口方向'}),view)
+    await expect.poll(()=>body.evaluate(()=>(window as Studio).studioRemember().view)).toBe(view)
+    await stable(10)
+  }
+  await select('back')
+  await page.mouse.click(...xy(.26,.475))
+  await page.mouse.move(...xy(.74,.475))
+  await page.mouse.down()
+  await page.mouse.move(...xy(.27,.475),{steps:5})
+  expect(await read()).toMatchObject({target:10,held:false,progress:null})
+  await page.mouse.up()
+  await select('front')
+  await page.mouse.click(...xy(.74,.475))
+  await stable(11)
+  expect(errors).toEqual([])
+})
+
 test('滚轮追踪纸面，工具栏缩放保留视心，重置恢复构图',async({page})=>{
   const {body,stable,xy,errors}=await start(page,{opening:180,pageHover:0})
   const view=()=>body.evaluate(()=>(window as Studio).studioRemember())

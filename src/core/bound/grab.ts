@@ -2,7 +2,7 @@ import type {LeafMotion} from './motion'
 import {bindingSection,COLUMNS,clamp01,traceSheet,type Dimensions} from './section'
 
 // Project the grabbed material point through a sweep once per gesture.
-// A small linear term keeps corners controllable at grazing angles.
+// Bound the inverse slope from both ends where the sheet turns edge-on.
 export function grabPath(c:Dimensions,motion:LeafMotion,materialU:number,
   project:(x:number,y:number,z:number)=>number,minWidth:number){
   const turn=motion.turn!
@@ -21,13 +21,19 @@ export function grabPath(c:Dimensions,motion:LeafMotion,materialU:number,
     const at=(k:number)=>trace[k-3]+(trace[k]-trace[k-3])*f
     return project(at(j),b.pageHeight*row*.5,at(j+1))
   })
-  const extent=Math.max(minWidth,samples[0]-samples[segments])
+  const width=samples[0]-samples[segments]
+  const extent=Math.max(minWidth*.55,width)
   const origin=samples[0]
   const distances=[0]
+  const step=Math.max(.22*extent,.26*minWidth)/segments
   for(let i=1;i<=segments;i++){
-    const linear=extent*i/segments
-    const d=linear*.28+Math.max(0,origin-samples[i])*.72
-    distances.push(Math.max(distances[i-1]+.2*extent/segments,d))
+    const d=width>0?origin-samples[i]+(extent-width)*i/segments:extent*i/segments
+    distances.push(Math.min(extent-step*(segments-i),Math.max(distances[i-1]+step,d)))
+  }
+  // Smooth the transition from the grazing-angle clamp to the traced arc.
+  const raw=distances.slice()
+  for(let i=1;i<segments;i++){
+    distances[i]=(raw[i-1]+2*raw[i]+raw[i+1])/4
   }
   const a=turn.p*segments,base=Math.min(segments-1,Math.floor(a))
   const start=distances[base]+(a-base)*(distances[base+1]-distances[base])
