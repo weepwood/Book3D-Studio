@@ -63,7 +63,7 @@ export class PageCache {
   private sizeTimer?:number
   private warmTimer?:number
   private pending?:BookConfig
-  constructor(private kit:Kit,c:BookConfig,private refresh:()=>void){
+  constructor(private kit:Kit,c:BookConfig,private refresh:()=>void,private upload:(face:CanvasTexture)=>void){
     this.config=c
   }
   update(c:BookConfig){
@@ -170,7 +170,9 @@ export class PageCache {
           paint(a,b)
         }).catch(()=>{entry.failed=true}).finally(()=>{
           entry.loading=false
-          if(this.entries.get(index)===entry&&this.visible.has(index))this.refresh()
+          if(this.entries.get(index)!==entry)return
+          if(this.visible.has(index))this.refresh()
+          else if(!entry.failed)this.upload(entry.texture)
         })
       }else paint()
     }
@@ -181,13 +183,23 @@ export class PageCache {
     }
     return entry.texture
   }
-  warm(index:number){
+  warm(index:number,closed:boolean){
     clearTimeout(this.warmTimer)
-    this.warmTimer=window.setTimeout(()=>{
-      for(const n of [2*index+1,2*index+2,2*index-2,2*index-3]){
-        if(n>=0&&n<this.config.pageCount)this.face(n)
-      }
-    },48)
+    if(this.pending)return
+    // Prepare the upcoming spread behind the closed cover. Once open,
+    // only warm neighbours of the visible spread, one surface per task.
+    const right=2*index
+    const queue=(closed?[right,right-1]:[right+1,right+2,right-2,right-3])
+      .filter(n=>n>=0&&n<this.config.pageCount)
+    const next=()=>{
+      if(document.hidden||this.pending)return
+      const page=queue.shift()!
+      const texture=this.face(page)
+      const entry=this.entries.get(page)!
+      if(!entry.loading&&!entry.failed)this.upload(texture)
+      if(queue.length)this.warmTimer=window.setTimeout(next,40)
+    }
+    if(queue.length)this.warmTimer=window.setTimeout(next,60)
   }
   clear(){
     clearTimeout(this.warmTimer);clearTimeout(this.sizeTimer)

@@ -52,7 +52,10 @@ export class StudioDriver{
     this.book=new kit.Group()
     this.pivot.add(this.book)
     this.pivot.name='Studio'
-    this.cache=new PageCache(kit,c,()=>{this.dirty=true;this.request()})
+    this.cache=new PageCache(kit,c,()=>{this.dirty=true;this.request()},texture=>{
+      if(!this.stopped&&!this.lost&&!this.motion.busy&&!this.motion.turn&&!host.document.hidden)
+        this.store?.gl.initTexture(texture)
+    })
     Object.assign(host,{studioCoverProgress:this.progress})
   }
   setup(store:Store){
@@ -190,7 +193,8 @@ export class StudioDriver{
       spans.forEach((span,i)=>{
         this.blocks[blockSlot(i,spans.length)].apply(b,span,this.cache)
       })
-      if(!this.motion.busy&&!this.motion.turn&&this.motion.opening===1)this.cache.warm(this.motion.settled)
+      if(!this.motion.busy&&!this.motion.turn&&(this.motion.opening===0||this.motion.opening===1))
+        this.cache.warm(this.motion.settled,!this.motion.opening)
       this.dirty=false
     }
     for(const {light,intensity} of this.lights)light.intensity=intensity*this.c.light/3
