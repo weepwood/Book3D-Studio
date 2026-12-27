@@ -99,7 +99,7 @@ export class StudioDriver{
     if(c.opening!==this.c.opening)this.resize()
     if(c.width!==this.c.width||c.height!==this.c.height||c.thickness!==this.c.thickness||
       c.pageCount!==this.c.pageCount||c.interaction!==this.c.interaction||
-      c.pageIndex!==this.c.pageIndex||c.opening!==this.c.opening)this.cancel()
+      c.pageIndex!==this.c.pageIndex||c.opening!==this.c.opening)this.input?.supersede()
     this.c=c
     this.motion.sync(c.pageCount,c.pageIndex,c.opening,c.pageDuration,this.reduced.matches)
     this.cache.update(c)

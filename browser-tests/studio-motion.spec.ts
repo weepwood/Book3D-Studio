@@ -118,6 +118,25 @@ test('延迟解码不闪白、不提前改页码，导出只等待当前跨页',
   expect(errors).toEqual([])
 })
 
+test('抓住正在翻动的纸页时，较新的导航命令优先于松手回退',async({page})=>{
+  const {read,stable,count,xy,errors}=await start(page,{opening:180,pageDuration:1.7})
+  const next=page.getByRole('button',{name:'下一页',exact:true})
+  await stable(0)
+  await next.click()
+  await expect.poll(async()=>(await read()).progress??0).toBeGreaterThan(.02)
+  await page.mouse.move(...xy(.79,.55))
+  await page.mouse.down()
+  await page.mouse.move(...xy(.52,.6))
+  await expect.poll(read).toMatchObject({held:true,settled:0,target:1})
+  // Keep pointer capture while invoking the outer toolbar independently.
+  await next.evaluate(button=>(button as HTMLButtonElement).click())
+  await expect.poll(read).toMatchObject({held:false,target:2})
+  await page.mouse.up()
+  await stable(2)
+  await expect(count).toHaveText('4–5 / 12')
+  expect(errors).toEqual([])
+})
+
 test('抓住书角、拖回、失焦取消与落页使用同一页码',async({page})=>{
   const {read,stable,count,xy,body,errors}=await start(page,{opening:180})
   const mouse=page.mouse

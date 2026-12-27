@@ -84,7 +84,7 @@ export function installInput(host:Host,kit:Kit,store:Store,book:T.Group,motion:L
     ignore(e)
     host.studioZoom(Math.exp(-e.deltaY*.001*(e.deltaMode===1?16:1)))
   }
-  function finish(cancel:boolean,time:number){
+  function finish(cancel:boolean,time:number,superseded=false){
     const p=press
     if(!p)return
     press=undefined
@@ -94,7 +94,7 @@ export function installInput(host:Host,kit:Kit,store:Store,book:T.Group,motion:L
       if(p.path&&motion.turn?.held){
         if(time-p.time>90)motion.turn.velocity=0
         const index=motion.release(cancel,c.pageDuration,reduced.matches)
-        if(index!==c.pageIndex)events.onTurn(index)
+        if(!superseded&&index!==c.pageIndex)events.onTurn(index)
         request()
       }else if(!cancel&&!p.moved){
         const index=motion.target+p.hit.side
@@ -103,15 +103,16 @@ export function installInput(host:Host,kit:Kit,store:Store,book:T.Group,motion:L
       }
     }else if(p.mode==='cover'){
       if(!cancel&&(!p.moved||motion.opening>.44))events.onRead(true)
-      else if(p.moved){motion.sync(c.pageCount,c.pageIndex,c.opening,c.pageDuration,reduced.matches);request()}
+      else if(p.moved&&!superseded){motion.sync(c.pageCount,c.pageIndex,c.opening,c.pageDuration,reduced.matches);request()}
     }
   }
-  function cancel(){
-    finish(true,0)
+  function reset(superseded:boolean){
+    finish(true,0,superseded)
     clearHover()
     pointers.clear()
     pinch=undefined
   }
+  const cancel=()=>reset(false)
   function down(e:PointerEvent){
     ignore(e)
     if(e.button>2)return
@@ -222,7 +223,9 @@ export function installInput(host:Host,kit:Kit,store:Store,book:T.Group,motion:L
   listen('wheel',wheel);listen('keydown',key);listen('contextmenu',ignore);listen('blur',cancel)
   host.document.documentElement.addEventListener('pointerleave',leave)
   host.document.addEventListener('visibilitychange',hidden)
-  return {cancel,dispose(){
+  // A later toolbar/history command owns the new page index. Releasing
+  // the old grip must not write its rollback target back into React.
+  return {cancel,supersede:()=>reset(true),dispose(){
     remove.forEach(fn=>fn())
     host.document.documentElement.removeEventListener('pointerleave',leave)
     host.document.removeEventListener('visibilitychange',hidden)
