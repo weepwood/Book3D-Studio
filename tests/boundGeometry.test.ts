@@ -137,6 +137,28 @@ describe('embedded binding solids',()=>{
       inspect(c,m)
     },20000)
   }
+  it('traces only the material prefix through the finger without changing its stations',()=>{
+    const m=new LeafMotion(defaults.pageCount,3,180)
+    m.grab(1,.75)
+    grabPath(defaults,m,.62,(x,_y,z)=>15*x+12*z,180)
+    const trace=new Float64Array(3*COLUMNS),partial=trace.slice()
+    let stations:Float64Array|undefined
+    for(const p of [.001,.04,.29,.41,.68,.999]){
+      m.scrub(p,0)
+      const b=bindingSection(defaults,1,m.split),span=m.spans(0)[1]
+      for(const face of [span.lo,span.hi]){
+        traceSheet(b,span,face,.7,trace)
+        const uv=trace.filter((_,i)=>i%3===2)
+        if(stations)expect(uv).toEqual(stations)
+        stations=uv
+        for(const end of [2,19,31,COLUMNS-1]){
+          traceSheet(b,span,face,.7,partial.fill(NaN),end)
+          expect(partial.subarray(0,3*end)).toEqual(trace.subarray(0,3*end))
+          expect(partial.subarray(3*end).every(Number.isNaN)).toBe(true)
+        }
+      }
+    }
+  })
   it('constrains row and column lengths on wide, highly twisted sheets',()=>{
     const c={...defaults,width:250,height:120,pageCurl:1,pageCorner:1,pageCount:40}
     const rows=13,block=makeBlock(rows)

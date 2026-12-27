@@ -49,14 +49,19 @@ export function grabPath(c:Dimensions,motion:LeafMotion,materialU:number,
   }
   const span={lo:turn.lo+1,hi:turn.hi+1,progress:0,lift:0,
     grip:turn.grip,drag:turn.drag,pressure:turn.pressure}
+  // Stations depend on the binding dimensions alone. Locate the U
+  // interval once, then integrate only up to its far edge.
+  let j=0,f=0
   const sample=(progress:number)=>{
     const b=bindingSection(c,1,span.lo+(span.hi-span.lo)*progress)
     span.lift=motion.turnLift(progress)
     span.progress=liftedProgress(progress,span.lift)
-    traceSheet(b,span,back?span.hi:span.lo,row,trace)
-    let j=3
-    while(j<trace.length-3&&trace[j+2]<u)j+=3
-    const f=clamp01((u-trace[j-1])/(trace[j+2]-trace[j-1]))
+    traceSheet(b,span,back?span.hi:span.lo,row,trace,j?j/3+1:COLUMNS)
+    if(!j){
+      j=3
+      while(j<trace.length-3&&trace[j+2]<u)j+=3
+      f=clamp01((u-trace[j-1])/(trace[j+2]-trace[j-1]))
+    }
     const at=(k:number)=>trace[k-3]+(trace[k]-trace[k-3])*f
     return project(at(j),b.pageHeight*row*.5,at(j+1),b)
   }

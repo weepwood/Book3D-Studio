@@ -135,12 +135,13 @@ function pressedSheet(b:Section,span:Span,boundary:number,row:number,angle:numbe
   const align=weight*(1-weight)*(2-weight)
   const curve=(t:number)=>{
     const x=clamp01(t/reach),root=smooth(x/.12)
-    const bow=Math.sin(2*Math.PI*x)*(1-unfurl)+Math.cos(Math.PI*Math.min(1,1.16*x))*root*unfurl
-    return amplitude*bow-delay*root+weight*(crownSlope(crown,t)+
-      lift*smooth((t-.45)/.55)+twist*smooth((t-.1)/.85))
+    const wave=unfurl<1?Math.sin(2*Math.PI*x)*(1-unfurl):0
+    const bow=unfurl?wave+Math.cos(Math.PI*Math.min(1,1.16*x))*root*unfurl:wave
+    return amplitude*bow-delay*root+weight*((crown?crownSlope(crown,t):0)+
+      (lift?lift*smooth((t-.45)/.55):0)+(twist?twist*smooth((t-.1)/.85):0))
   }
   return (t:number,bend:number,slope:number)=>{
-    const rest=bend*(1-weight)+align*(crownSlope(crown,t)-slope)
+    const rest=bend*(1-weight)+(align?align*(crownSlope(crown,t)-slope):0)
     // First-order inversion of the parallel arc length. Include the
     // difference in hinge length when moving to the neutral coordinate.
     const distance=offset*(angle*t+curve(t)+rest)
@@ -154,13 +155,14 @@ function camber(b:Section,p:number,layer:number){
 }
 
 function crownSlope(rise:number,t:number){
-  return Math.asin(rise*t*(1-t)**3*(2-6*t))
+  const w=1-t
+  return Math.asin(rise*t*(w*w*w)*(2-6*t))
 }
 
 // Three packed values per station: x, z and the unrolled material U.
 // The same samples are consumed by visible faces, edge walls, raycasts
 // and the renderer's depth pass.
-export function traceSheet(b:Section,span:Span,boundary:number,row:number,out:Float64Array){
+export function traceSheet(b:Section,span:Span,boundary:number,row:number,out:Float64Array,columns=COLUMNS){
   const p=span.progress,angle=b.aperture*p-b.back
   const root=b.stock-boundary*b.sheet
   const depth=layerDepth(b,span,boundary),clearance=depth-root,arc=arcLength(b,angle,depth)
@@ -189,7 +191,7 @@ export function traceSheet(b:Section,span:Span,boundary:number,row:number,out:Fl
   const pressed=span.pressure&&pressedSheet(b,span,boundary,row,angle,arc,lag,spread,lift)
   const dense=b.hinge
   let last=0
-  for(let j=0;j<COLUMNS;j++){
+  for(let j=0;j<columns;j++){
     const s=j<=HINGE_STEPS?dense*j/HINGE_STEPS:dense+stations[j-HINGE_STEPS]*(b.length-dense)
     if(!j)hingePoint(b,angle,root,0,v)
     else if(s<=arc){
@@ -206,7 +208,7 @@ export function traceSheet(b:Section,span:Span,boundary:number,row:number,out:Fl
       const t=(s-arc-ds*.5)/body
       // Slope of t²(1-t)⁴. The crown sits a third of the way along the
       // free sheet, with a flat tangent at the hinge and the fore-edge.
-      const slope=crownSlope(rise,t)
+      const slope=rise?crownSlope(rise,t):0
       const bend=lag*((.25+.8*twist)*smooth((t-.20)/.72)-
         (.94-.38*twist)*Math.sin(Math.PI*t))+
         lift*smooth((t-.45)/.55)+slope
