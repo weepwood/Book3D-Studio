@@ -14,7 +14,7 @@ type Props={ref:Ref<ReaderControls>,config:BookConfig,view:string,orbit:boolean,
   onSettle:(i:number)=>void,onTurn:(i:number)=>void,onRead:(open:boolean)=>void}
 type Reader=Window & {
   mountStudioBook:(options:{
-    createDriver:(kit:Kit)=>StudioDriver,maps:Record<string,string>,thickness:number,stackThicknessPct:number,index:number,reading:boolean,settings:BookConfig,
+    createDriver:(kit:Kit)=>StudioDriver,artwork:Artwork,thickness:number,stackThicknessPct:number,index:number,reading:boolean,settings:BookConfig,
   })=>void
   updateStudioBook?:(index:number,reading:boolean,settings:BookConfig)=>void
   studioRemember:()=>object
@@ -30,15 +30,6 @@ type Reader=Window & {
 
 type Artwork={diffuse:HTMLCanvasElement,foil:HTMLCanvasElement}
 const loading='正在加载 3D 书本…'
-
-// Only the original model loader needs URLs. Subsequent edits pass the
-// canvas to the resident textures directly, without a JPEG round trip.
-async function urls({diffuse,foil}:Artwork){
-  const encode=(surface:HTMLCanvasElement,format:string)=>new Promise<Blob>((resolve,reject)=>
-    surface.toBlob(blob=>blob?resolve(blob):reject(Error('封面纹理生成失败')),format,.97))
-  const [color,mask]=await Promise.all([encode(diffuse,'image/jpeg'),encode(foil,'image/png')])
-  return {NOMAD_diffuse:URL.createObjectURL(color),NOMAD_bump:URL.createObjectURL(color),NOMAD_foil:URL.createObjectURL(mask)}
-}
 
 // Preserve the authored shader's atlas layout and upper lining strip.
 async function atlas(config:BookConfig){
@@ -105,11 +96,6 @@ export function OriginalBook(props:Props){
     loaded.current=null
     const frame=document.createElement('iframe')
     frame.title='原版 3D 书本'
-    let resources:Record<string,string>|undefined
-    const release=()=>{
-      if(resources)Object.values(resources).forEach(url=>URL.revokeObjectURL(url))
-      resources=undefined
-    }
     const failure=(text:string)=>{
       if(disposed)return
       failed.current=true
@@ -130,8 +116,6 @@ export function OriginalBook(props:Props){
       host.current?.appendChild(frame)
       const [art]=await Promise.all([atlas(initial),pageReady])
       if(disposed)return
-      resources=await urls(art)
-      if(disposed){release();return}
       const win=frame.contentWindow as Reader
       if(!win.mountStudioBook)return fail()
       win.addEventListener('error',fail)
@@ -155,7 +139,7 @@ export function OriginalBook(props:Props){
           setGeneration(n=>n+1)
         }
       }
-      win.mountStudioBook({maps:resources,settings:config,thickness:config.thickness/10,stackThicknessPct:stackScale(config),
+      win.mountStudioBook({artwork:art,settings:config,thickness:config.thickness/10,stackThicknessPct:stackScale(config),
         index:config.pageIndex,reading:config.opening>=READ_ANGLE,createDriver:kit=>new StudioDriver(win,kit,config,callbacks)})
     }
     // Defer only until React has completed its mounting/cleanup cycle.
@@ -167,7 +151,6 @@ export function OriginalBook(props:Props){
       pose.current=reader.current?.studioRemember()??pose.current
       reader.current=null
       frame.remove()
-      release()
     }
   },[cloth,retry])
   useEffect(()=>{

@@ -29,6 +29,47 @@ async function start(page:Page,config:Record<string,unknown>={}){
   return {read,stable,count,body,errors,xy,iframe}
 }
 
+test('首次封面与立即编辑并恢复标题后的导出使用相同的原始画布',async({page})=>{
+  const {stable,errors}=await start(page)
+  await stable(0)
+  await page.getByText('材质',{exact:true}).first().click()
+  const title=page.locator('.right input[maxlength="160"]').first()
+  const initial=await title.inputValue()
+  const capture=async()=>{
+    const result=page.waitForEvent('download')
+    await page.getByRole('button',{name:'保存 PNG'}).click()
+    const bytes:Buffer[]=[]
+    for await(const chunk of await (await result).createReadStream())bytes.push(chunk)
+    return Buffer.concat(bytes).toString('base64')
+  }
+  const original=await capture()
+  await title.fill('Updated')
+  const changed=await capture()
+  await title.fill(initial)
+  const restored=await capture()
+  const diff=await page.evaluate(async data=>{
+    const [a,b,c]=await Promise.all(data.map(async base64=>{
+      const img=new Image()
+      img.src='data:image/png;base64,'+base64
+      await img.decode()
+      const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d')!
+      canvas.width=img.naturalWidth;canvas.height=img.naturalHeight
+      ctx.drawImage(img,0,0)
+      return ctx.getImageData(0,0,canvas.width,canvas.height).data
+    }))
+    const changes=(other:Uint8ClampedArray)=>{
+      if(other.length!==a.length)throw Error('封面导出尺寸改变')
+      let n=0
+      for(let i=0;i<a.length;i++)if(Math.abs(a[i]-other[i])>1)n++
+      return n
+    }
+    return [changes(b),changes(c)]
+  },[original,changed,restored])
+  expect(diff[0]).toBeGreaterThan(100)
+  expect(diff[1]).toBe(0)
+  expect(errors).toEqual([])
+})
+
 test('透明 PNG 中的方背、打开后的书沟和手持翻页保持连续',async({page})=>{
   const {read,stable,body,errors,xy}=await start(page,{
     pageCount:40,pageIndex:10,thickness:60,autoThickness:false,spineStyle:'square',pageCurl:1,pageCorner:1
@@ -237,6 +278,14 @@ test('抓住书角、拖回、失焦取消与落页使用同一页码',async({pa
 })
 
 test('连续改目标、快速反向和首尾跳转最终收敛，空闲停止绘制',async({page})=>{
+  await page.addInitScript(()=>{
+    if(window===top||!window.AudioContext)return
+    const audio=window.AudioContext
+    window.AudioContext=new Proxy(audio,{construct(Target,args){
+      document.documentElement.dataset.audioStarted='true'
+      return Reflect.construct(Target,args)
+    }})
+  })
   const {read,stable,count,body,errors}=await start(page,{opening:180,pageCount:39,pageDuration:1.6})
   await stable(0)
   await body.press('End')
@@ -256,6 +305,7 @@ test('连续改目标、快速反向和首尾跳转最终收敛，空闲停止�
   expect(before.textures).toBeLessThan(34)
   await page.waitForTimeout(850)
   expect((await read()).frame).toBe(before.frame)
+  expect(await body.evaluate(()=>document.documentElement.dataset.audioStarted)).toBeUndefined()
   expect(errors).toEqual([])
 })
 

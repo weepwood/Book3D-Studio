@@ -68,15 +68,29 @@ TURBOPACK.push(["studio.js",990001,e=>{
     return {lookInsideOpenProgressRef:nC2,lookInsideCoverProgressRef:nM2,
       lookInsidePreparePages:prepare,onLookInsideTopTexturesReady:pf}
   }
-  window.mountStudioBook=({pages,maps,thickness,stackThicknessPct,index,reading,onTurn,onRead,onReady,original=false,settings,createDriver})=>{
-    window.studioMaps=maps
-    const material={...base.material.material,thickness}
-    if (maps) Object.assign(material,{
-      bumpMapBase:settings.finish==='cloth'?'shared_bump_buckram':'shared_bump_paper',
-      bumpScaleBase:settings.finish==='gloss' ? .008 : settings.finish==='matte' ? .025 : .045,
-      foilOpacity:settings.finish==='gloss'?1.35:.45,bumpScaleCustom:.08
-    })
+  // The loader expects URLs. Reserve distinct colour and mask textures
+  // with two single pixels, then install the original canvases before the
+  // first draw. No full-size JPEG/PNG encode and subsequent decode.
+  function mapSlots(){
+    const tile=document.createElement('canvas')
+    tile.width=tile.height=1
+    const ctx=tile.getContext('2d')
+    const slot=fill=>{
+      ctx.fillStyle=fill
+      ctx.fillRect(0,0,1,1)
+      return tile.toDataURL()
+    }
+    const color=slot('#808080')
+    return {NOMAD_diffuse:color,NOMAD_bump:color,NOMAD_foil:slot('#00ff00')}
+  }
+  window.mountStudioBook=({pages,artwork,thickness,stackThicknessPct,index,reading,onTurn,onRead,onReady,original=false,settings,createDriver})=>{
     if(!original){
+      const material={...base.material.material,thickness,
+        bumpMapBase:settings.finish==='cloth'?'shared_bump_buckram':'shared_bump_paper',
+        bumpScaleBase:settings.finish==='gloss' ? .008 : settings.finish==='matte' ? .025 : .045,
+        foilOpacity:settings.finish==='gloss'?1.35:.45,bumpScaleCustom:.08
+      }
+      window.studioMaps=mapSlots()
       const kit=e.i(32369)
       window.studioDriver=createDriver({
         Float32Array,Uint16Array,Group:kit.C9,Mesh:kit.kE,BufferGeometry:kit.ld,BufferAttribute:kit.f5,
@@ -89,7 +103,10 @@ TURBOPACK.push(["studio.js",990001,e=>{
       dom.createRoot(document.getElementById('root')).render(r.createElement(book.I,{
         books:[source],skipIntro:true,scrollProgress:0,activeBookIndex:0,rotationVelocityRef:velocity,
         isDetailOpen:true,detailBookIndex:0,frameloopPaused:true,
-        onFirstBookReady:()=>window.studioDriver.loaded()
+        onFirstBookReady:()=>{
+          if(artwork){window.studioArtwork(artwork);artwork=undefined}
+          window.studioDriver.loaded()
+        }
       }))
       return
     }
