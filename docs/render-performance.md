@@ -1,5 +1,7 @@
 # 渲染性能诊断（V0.7）
 
+此页记录旧引擎。当前版本复查旧指标时使用 `/?legacy&perf=1`。默认工作台请看[翻页与装订验证](studio-binding.md)。
+
 在 URL 添加 `?perf=1`，读取 `.canvas-host` 的 `data-perf`、`data-perf-renderer`、`data-perf-gpu-supported`。样本最多保留 300 个；正常访问不执行采样。GPU 使用 EXT_disjoint_timer_query_webgl2 异步查询，遇到 disjoint 丢弃不可靠样本，不支持则报告空值。CPU frame 为一帧 JS 更新及提交耗时；inputToSubmit 从最近一次实际 dragPage 更新到提交完成，不是鼠标到屏幕的端到端延迟；frameGap 排除超过 500ms 的闲置间隔。分位数采用 floor((n-1)*p)，少量拾取样本不适合总体推断。
 
 本地复现：`BOOK3D_CHROMIUM_EXECUTABLE='/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge' BOOK3D_HARDWARE_GPU=1 npm run test:browser -- browser-tests/geometry-performance.spec.ts`。省略 BOOK3D_HARDWARE_GPU 时使用 SwiftShader，CI 默认不变。`render-perf.json` 由测试生成。测试包括开书、16 步鼠标拖动、释放到跨页 1；不将启动或软件/硬件差异视为优化前后对照。
