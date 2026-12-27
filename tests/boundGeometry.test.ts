@@ -269,6 +269,41 @@ if(import.meta.env.MODE==='sweep'){
 // Reproduce the same near-contact, reversal and partial-opening poses on
 // every run. Keep this longer scan separate from the pull-request smoke job.
 if(import.meta.env.MODE==='stress'){
+  // Before the two printed faces separate by a visible amount, Float32
+  // rounding dominates the gap next to the sewn edge. Test both ends of
+  // the cover sweep and of single-sheet and packet turns in both directions.
+  for(const sample of samples){
+    const c={...defaults,cornerRadius:4,pageCurl:1,pageCorner:1,pageCoupling:0,...sample}
+    const n=Math.ceil(c.pageCount/2)
+    it('scans lift-off and landing for '+[c.width,c.height,c.thickness,c.pageCount].join('/'),async()=>{
+      let pairs=0,frames=0
+      const verify=(m:LeafMotion)=>{
+        try{pairs+=inspect(c,m);frames++}
+        catch(error){
+          console.error({frame:frames,opening:m.opening,spans:m.spans(c.pageCoupling)})
+          throw error
+        }
+      }
+      for(const delta of [1e-9,1e-7,5e-6,1e-4,1e-3,.005]){
+        await new Promise(resolve=>setTimeout(resolve,0))
+        for(const p of [delta,1-delta]){
+          const m=new LeafMotion(c.pageCount,Math.floor(n*.64),180)
+          m.opening=p
+          verify(m)
+        }
+        for(const end of new Set([1,n]))for(const dir of [-1,1]){
+          const m=new LeafMotion(c.pageCount,dir<0?end:0,180)
+          m.sync(c.pageCount,dir<0?0:end,180,.85)
+          m.turn!.grip=dir
+          for(const p of [delta,1-delta]){
+            m.turn!.p=p
+            verify(m)
+          }
+        }
+      }
+      console.log({frames,interMeshCandidates:pairs})
+    },90000)
+  }
   let seed=7632
   const random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296}
   const pick=<T>(...items:T[])=>items[Math.floor(random()*items.length)]
