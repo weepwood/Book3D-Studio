@@ -79,8 +79,7 @@ const bounds=()=>({left:Infinity,right:-Infinity,bottom:Infinity,top:-Infinity})
 type Bounds=ReturnType<typeof bounds>
 
 // Solve the four perspective frustum inequalities for scale and translation
-// together. A fixed envelope for the upright sheet prevents zooming back and
-// forth on every page turn. The user may still zoom/pan out of this frame.
+// together. User zoom and pan are applied after this automatic composition.
 export function fitBook(b:Section,extents:Viewport,matrix:T.Matrix4,reading:boolean,surfaces:ArrayLike<number>[]=[]){
   const {side,above,below,height}=extents
   const lens=distance*height/worldHeight
@@ -106,8 +105,8 @@ export function fitBook(b:Section,extents:Viewport,matrix:T.Matrix4,reading:bool
     box.top=Math.max(box.top,py+above*pz+upperPad)
     depth=Math.max(depth,Math.abs(pz))
   }
-  // Keep the exact closed and reading compositions. Use a wider blend
-  // across the spine than vertically, where the book moves much less.
+  // Use a wider blend across the spine than vertically, where the book
+  // moves much less. The radius vanishes at the two endpoints.
   const radius=4*b.opening*(1-b.opening)*b.width
   const p={x:0,z:0},spine=bounds(),frontEdge=bounds()
   for(const front of [false,true]){
@@ -121,21 +120,55 @@ export function fitBook(b:Section,extents:Viewport,matrix:T.Matrix4,reading:bool
   }
   merge(frontEdge,radius/3,radius*.1)
   merge(spine,radius*.75,radius*.1)
-  // During partial openings the lagging paper packet can project past
-  // both boards. Include the actual section, including its leading corner.
-  for(const pos of surfaces){
-    for(let k=0;k<pos.length;k+=3)edge(frame,pos[k],pos[k+2])
-  }
   if(reading){
     const upright=bounds()
     const reserve=smooth((b.aperture/Math.PI-.47)/.53)
     edge(upright,0,(b.width+b.halfCore)*reserve)
     merge(upright,radius*.1,radius*.14)
   }
+  // The boards set the preferred centre. A lifted corner must fit on
+  // screen, but should not pull the camera along with it.
+  const cx=(frame.left+frame.right)*.5,cy=(frame.bottom+frame.top)*.5
+  for(const pos of surfaces){
+    for(let k=0;k<pos.length;k+=3)edge(frame,pos[k],pos[k+2])
+  }
   // Tall books viewed straight down their spine can fill only a sliver
   // of an ultrawide viewport. Keep even that pose in front of the lens.
-  const {left,right,top,bottom}=frame
-  const span=envelope((right-left)/(2*side),(top-bottom)/(above+below),radius*.4/height)
-  const scale=distance/lens/Math.max(span,(depth+half*Math.abs(dy))/.68)
-  return {scale,x:-(left+right)*scale/2,y:(above-below)*distance/(2*lens)-(bottom+top)*scale/2}
+  const unit=distance/lens,clip=(depth+half*Math.abs(dy))/.68
+  const span=({left,right,top,bottom}:Bounds)=>
+    envelope((right-left)/(2*side),(top-bottom)/(above+below),radius*.4/height)
+  const current=unit/Math.max(span(frame),clip)
+  const midY=(above-below)*unit*.5
+  const x=-(frame.left+frame.right)*current/2,y=midY-(frame.bottom+frame.top)*current/2
+  const weight=smooth((b.opening-.4)/.6)
+  if(!weight)return {scale:current,x,y}
+
+  // Project a semicircle of one paper length around the sewn edge onto
+  // each frustum plane. Include the range of roots across the binding
+  // and both height endpoints. The real surfaces above still guard any
+  // point behind the semicircle, including a lagging stack during opening.
+  const sweep=(a:number,h:number,z:number,bound:number)=>{
+    const reach=b.length*Math.hypot(a,Math.max(0,z))
+    const roots=b.stock*Math.abs(z*b.cos-a*b.sin)
+    return envelope(bound,reach+roots+Math.abs(h)*half,radius*.3)
+  }
+  const w=side/lens,t=above/lens,d=below/lens
+  const left=-sweep(-r[0]+w*r[2],-r[4]+w*r[6],-r[8]+w*r[10],-frame.left)
+  const right=sweep(r[0]+w*r[2],r[4]+w*r[6],r[8]+w*r[10],frame.right)
+  const top=sweep(r[1]+t*r[2],r[5]+t*r[6],r[9]+t*r[10],frame.top)
+  const bottom=-sweep(-r[1]+d*r[2],-r[5]+d*r[6],-r[9]+d*r[10],-frame.bottom)
+
+  // Allow at most 14% of the usable width/height off centre in the open
+  // view. A wide book seen from its edge would otherwise hug the toolbar.
+  const centered=Math.max((right-cx)/side,(cx-left)/side,2*(top-cy)/(above+below),2*(cy-bottom)/(above+below))
+  const scale=unit/Math.max(envelope(span({left,right,top,bottom}),centered/1.28,radius*.5/height),clip)
+  const offset=(target:number,lo:number,hi:number)=>{
+    const blend=Math.min(radius*.45*scale,(hi-lo)*.5)
+    return envelope(lo,-envelope(-hi,-target,blend),blend)
+  }
+  const ax=offset(-cx*scale,-side*unit-left*scale,side*unit-right*scale)
+  const ay=offset(midY-cy*scale,-below*unit-bottom*scale,above*unit-top*scale)
+  // Both fits satisfy the same linear constraints. Blending their final
+  // transforms preserves clearance as the cover opens or reverses.
+  return {scale:current+(scale-current)*weight,x:x+(ax-x)*weight,y:y+(ay-y)*weight}
 }

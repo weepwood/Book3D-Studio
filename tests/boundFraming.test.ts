@@ -4,7 +4,7 @@ import {Euler,Matrix4,Object3D,PerspectiveCamera,Vector3} from 'three'
 import {defaults,type BookConfig} from '../src/core/schema'
 import {LeafMotion} from '../src/core/bound/motion'
 import {grabPath,gripWidth} from '../src/core/bound/grab'
-import {bindingSection,COLUMNS} from '../src/core/bound/section'
+import {bindingSection,COLUMNS,smooth} from '../src/core/bound/section'
 import {blockRows,blockSlot,makeBlock} from '../src/core/bound/block'
 import {makeJacket} from '../src/core/bound/jacket'
 import {alignCamera,fitBook,orientBook,panUnit,placeBook,tableZ,zoomView} from '../src/editor/bound/framing'
@@ -22,6 +22,121 @@ const views=[[894,766],[490,766],[390,690],[320,580],[970,425],[1440,860],[590,8
   return {camera,width,height,above,below,side:width/2-Math.min(27,width*.05)}
 })
 const divisions=import.meta.env.MODE==='sweep'?40:4
+const inspectionAngles=[[0,0],[0,-90],[0,90],[90,0],[-34,42],[33,109],[0,180]].map(([x,y])=>
+  new Matrix4().makeRotationFromEuler(new Euler(x*Math.PI/180,y*Math.PI/180,0,'YXZ')))
+
+function inspectionSurfaces(){
+  const blocks=blockRows.map(n=>makeBlock(n))
+  return (c:BookConfig,motion:LeafMotion)=>{
+    const section=bindingSection(c,motion.opening,motion.split)
+    const sheets=motion.spans(c.pageCoupling).map((s,i,list)=>{
+      const block=blocks[blockSlot(i,list.length)]
+      block.update(section,s)
+      return block.position
+    })
+    return {section,sheets}
+  }
+}
+
+function projectionScan(){
+  const jacket=makeJacket(),surfaces=inspectionSurfaces()
+  const matrix=new Matrix4(),v=new Vector3()
+  let projected=0,worst=-Infinity,maxDepth=0
+  const inspect=(c:BookConfig,m:LeafMotion,angles?:Matrix4[])=>{
+    const {section,sheets}=surfaces(c,m)
+    jacket.update(section,c)
+    const pivots=angles??[new Matrix4().makeRotationFromEuler(orientBook(new Euler(),c,m.opening))]
+    for(const pivot of pivots)for(const view of views){
+      const {width,height,above,below,camera}=view
+      const fit=fitBook(section,view,pivot,!angles,sheets)
+      matrix.copy(pivot).scale(v.setScalar(fit.scale)).setPosition(fit.x,fit.y,tableZ)
+        .premultiply(camera.matrixWorldInverse).premultiply(camera.projectionMatrix)
+      for(const points of [jacket.position,...sheets]){
+        for(let j=0;j<points.length;j+=3){
+          v.fromArray(points,j).applyMatrix4(matrix)
+          const x=Math.abs(v.x)*width/2,y=v.y*height/2
+          worst=Math.max(worst,x-width/2,y-above-12,-y-below-12)
+          maxDepth=Math.max(maxDepth,Math.abs(v.z))
+        }
+      }
+      projected++
+    }
+  }
+  const result=()=>{
+    expect(worst).toBeLessThan(0)
+    expect(maxDepth).toBeLessThan(1)
+    return {projected,margin:-worst}
+  }
+  return {inspect,result}
+}
+
+describe('stable inspection views',()=>{
+  for(const sample of [
+    {width:150,height:220,thickness:8.83,pageCount:12},
+    {width:250,height:120,thickness:8,pageCount:3}
+  ])it('keeps the spine in place while turning a '+sample.width+' mm sheet',()=>{
+    const c={...defaults,...sample,pageCurl:1,pageCorner:1,pageCoupling:0}
+    const start=Math.floor(c.pageCount/4)
+    const motion=new LeafMotion(c.pageCount,start,180)
+    const surfaces=inspectionSurfaces()
+    const viewport=views[0],origin=new Vector3()
+    const paths=inspectionAngles.map(()=>({x:[] as number[],y:[] as number[],scale:[] as number[]}))
+    motion.sync(c.pageCount,start+1,180,c.pageDuration)
+    for(let i=0;i<=100;i++){
+      motion.turn!.p=smooth(i/100)
+      const {section,sheets}=surfaces(c,motion)
+      inspectionAngles.forEach((rotation,j)=>{
+        const {scale,x,y}=fitBook(section,viewport,rotation,false,sheets)
+        origin.set(x,y,tableZ).project(viewport.camera)
+        paths[j].x.push(origin.x*viewport.width/2)
+        paths[j].y.push(origin.y*viewport.height/2)
+        paths[j].scale.push(scale)
+      })
+    }
+    const range=(values:number[])=>Math.max(...values)-Math.min(...values)
+    for(const {x,y,scale} of paths){
+      expect(range(x)).toBeLessThan(2)
+      expect(range(y)).toBeLessThan(2)
+      expect(range(scale)/scale[0]).toBeLessThan(.003)
+    }
+  })
+
+  it('eases the cover into the reserved side view without a framing jump',()=>{
+    const c={...defaults,width:250,height:120,thickness:8,pageCount:3,pageCorner:1,pageCurl:1,pageCoupling:0}
+    const viewport=views[0],motion=new LeafMotion(c.pageCount,0,0)
+    const surfaces=inspectionSurfaces()
+    const path:number[]=[]
+    for(let i=0;i<=100;i++){
+      motion.opening=smooth(i/100)
+      const {section,sheets}=surfaces(c,motion)
+      const fit=fitBook(section,viewport,inspectionAngles[1],false,sheets)
+      path.push(new Vector3(fit.x,fit.y,tableZ).project(viewport.camera).x*viewport.width/2)
+    }
+    const changes=path.slice(2).map((x,i)=>Math.abs(x-2*path[i+1]+path[i]))
+    expect(Math.max(...changes)).toBeLessThan(3)
+  })
+
+  if(import.meta.env.MODE==='sweep')it('fits the rendered silhouette from axial and oblique views',async()=>{
+    const scan=projectionScan()
+    for(const sample of cases){
+      await new Promise(resolve=>setTimeout(resolve,0))
+      const c={...defaults,...sample,pageCurl:1,pageCorner:1,pageCoupling:0,coverFlex:1,cornerRadius:4}
+      const n=Math.ceil(c.pageCount/2)
+      const check=(m:LeafMotion)=>scan.inspect(c,m,inspectionAngles)
+      for(const angle of [0,45,90,130,165,180])check(new LeafMotion(c.pageCount,Math.floor(n/2),angle))
+      for(const dir of [1,-1]){
+        const turn=new LeafMotion(c.pageCount,dir===1?0:n,180)
+        turn.sync(c.pageCount,dir===1?n:0,180,c.pageDuration)
+        turn.turn!.grip=dir
+        for(const p of [.025,.25,.5,.75,.975]){turn.turn!.p=p;check(turn)}
+      }
+    }
+    const {projected,margin}=scan.result()
+    expect(projected).toBe(cases.length*16*inspectionAngles.length*views.length)
+    console.log({inspectionProjections:projected,margin})
+  },60000)
+})
+
 describe('default camera and toolbar clearance',()=>{
   it('keeps a dragged point on the actual mesh under the horizontal pointer path in both directions',()=>{
     const pivot=new Object3D(),v=new Vector3()
@@ -153,33 +268,8 @@ describe('default camera and toolbar clearance',()=>{
     const c={...defaults,...sample,pageCurl:1,pageCorner:1,coverFlex:1,pageCoupling:0,cornerRadius:4}
     const n=Math.ceil(c.pageCount/2)
     it('projects every rendered vertex inside the frame for '+[c.width,c.height,c.thickness,c.pageCount].join('/'),()=>{
-      const jacket=makeJacket(),blocks=blockRows.map(rows=>makeBlock(rows))
-      const v=new Vector3(),matrix=new Matrix4()
-      let projected=0,worst=-Infinity
-      const check=(m:LeafMotion)=>{
-        const b=bindingSection(c,m.opening,m.split)
-        jacket.update(b,c)
-        const surfaces=m.spans(c.pageCoupling).map((s,i,list)=>{
-          const block=blocks[blockSlot(i,list.length)]
-          block.update(b,s)
-          return block.position
-        })
-        const pivot=new Matrix4().makeRotationFromEuler(orientBook(new Euler(),c,m.opening))
-        for(const viewport of views){
-          const {width,height,camera,above,below}=viewport
-          const fit=fitBook(b,viewport,pivot,true,surfaces)
-          matrix.copy(pivot).scale(v.setScalar(fit.scale)).setPosition(fit.x,fit.y,tableZ)
-            .premultiply(camera.matrixWorldInverse).premultiply(camera.projectionMatrix)
-          for(const points of [jacket.position,...surfaces]){
-            for(let j=0;j<points.length;j+=3){
-              v.fromArray(points,j).applyMatrix4(matrix)
-              const x=Math.abs(v.x)*width/2,y=v.y*height/2
-              worst=Math.max(worst,x-width/2,y-above-12,-y-below-12)
-            }
-          }
-          projected++
-        }
-      }
+      const scan=projectionScan()
+      const check=(m:LeafMotion)=>scan.inspect(c,m)
       for(const start of new Set([0,Math.floor(n/2),n])){
         const m=new LeafMotion(c.pageCount,start,0)
         for(let i=0;i<=divisions;i++){m.opening=i/divisions;check(m)}
@@ -191,8 +281,8 @@ describe('default camera and toolbar clearance',()=>{
           for(let i=1;i<divisions;i++){turn.turn!.p=i/divisions;check(turn)}
         }
       }
-      expect(worst).toBeLessThan(0)
-      if(divisions===40)console.log({projected,margin:-worst})
+      const summary=scan.result()
+      if(divisions===40)console.log(summary)
     },30000)
   }
 })
