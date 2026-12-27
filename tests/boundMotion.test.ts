@@ -202,6 +202,24 @@ describe('embedded reading motion',()=>{
       expect([m.busy,m.settled,m.opening]).toEqual([false,12,+reopen])
     }
   })
+  it('queues navigation even before the first opening frame, preserving a direct open at a saved spread',()=>{
+    for(const dt of [0,1e-6,1/60])for(const target of [0,3,9]){
+      const m=new LeafMotion(40,0,0)
+      m.sync(40,3,180,.85)
+      m.stepFrame(dt,.85)
+      m.sync(40,5,180,.85)
+      m.sync(40,target,180,.85)
+      expect([m.settled,m.target,m.split]).toEqual([3,target,4])
+      m.tick(.7,.85)
+      expect(m.turn).toBeUndefined()
+      expect(m.settled).toBe(3)
+      m.tick(.14,.85)
+      expect(m.opening).toBe(1)
+      expect(!!m.turn).toBe(target!==3)
+      settle(m)
+      expect(m.settled).toBe(target)
+    }
+  })
   it('waits for full opening, then turns to the latest requested spread',()=>{
     const m=new LeafMotion(40,3,0)
     m.sync(40,3,180,.85)

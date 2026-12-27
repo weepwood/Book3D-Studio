@@ -136,6 +136,42 @@ test('透明 PNG 中的方背、打开后的书沟和手持翻页保持连续',a
   expect(errors).toEqual([])
 })
 
+test('开书第一帧之前点下一页，先展开原跨页再翻到下一跨页',async({page})=>{
+  const {stable,count,errors}=await start(page,{opening:0,pageDuration:.5})
+  await stable(0)
+  const frame=page.frames().find(f=>f.url().includes('studio=1'))!
+  // Hold only this iframe. The two real toolbar commands reach the
+  // driver in distinct tasks, with no cover animation frame in between.
+  await frame.evaluate(()=>{
+    const schedule=window.requestAnimationFrame.bind(window)
+    document.body.setAttribute('data-hold-opening','')
+    window.requestAnimationFrame=callback=>schedule(function run(time){
+      if(document.body.hasAttribute('data-hold-opening'))schedule(run)
+      else callback(time)
+    })
+  })
+  await page.getByRole('button',{name:'打开书籍',exact:true}).click()
+  await page.getByRole('button',{name:'下一页',exact:true}).click()
+  const read=()=>frame.evaluate(()=>(window as Studio).studioDriver.snapshot())
+  await expect.poll(read).toMatchObject({opening:0,settled:0,target:1})
+  const poses=await frame.evaluate(async()=>{
+    document.body.removeAttribute('data-hold-opening')
+    const driver=(window as Studio).studioDriver
+    const poses=[]
+    do{
+      await new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()))
+      poses.push(driver.snapshot())
+    }while(!poses.at(-1)!.idle&&poses.length<480)
+    return poses
+  })
+  expect(poses.some(s=>s.opening>0&&s.opening<1)).toBe(true)
+  expect(poses.filter(s=>s.opening<1).every(s=>s.settled===0&&s.progress===null)).toBe(true)
+  expect(poses.some(s=>s.opening===1&&s.progress!==null&&s.progress>.25&&s.progress<.75)).toBe(true)
+  await stable(1)
+  await expect(count).toHaveText('2–3 / 12')
+  expect(errors).toEqual([])
+})
+
 test('连续慢帧只降低运动中的缓冲分辨率，导出和落页后恢复原始像素',async({page})=>{
   await page.addInitScript(()=>{
     if(window===top)return

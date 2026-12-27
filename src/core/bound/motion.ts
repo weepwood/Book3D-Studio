@@ -93,7 +93,9 @@ export class LeafMotion {
       // Remember input during the cover sweep. Changing the split here
       // would instantly transfer a group of sheets between the boards.
       this.target=index
-      if(!this.opening||!this.lid)this.settled=index
+      // A saved spread can be selected as we start to open a closed
+      // book. Later requests must queue even before the first frame.
+      if(!this.lid||(!this.opening&&redirect))this.settled=index
       return
     }
     if(index===this.target&&(!redirect||!this.turn))return
