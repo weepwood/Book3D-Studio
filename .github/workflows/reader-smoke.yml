@@ -4,6 +4,7 @@ on:
     paths:
       - 'src/core/binding.ts'
       - 'src/core/bound/**'
+      - 'src/core/coverLayout.ts'
       - 'src/core/pageArt.ts'
       - 'tests/bound*.test.ts'
       - 'src/studio.css'
@@ -48,6 +49,7 @@ on:
       - 'playwright.config.ts'
       - '.github/workflows/reader-smoke.yml'
       - 'package.json'
+      - 'package-lock.json'
   workflow_dispatch:
 permissions:
   contents: read
@@ -66,11 +68,27 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npx playwright install --with-deps chromium
       - run: npm run test:binding
-      - run: npm run test:browser -- browser-tests/original-reader.spec.ts browser-tests/studio-view.spec.ts browser-tests/studio-motion.spec.ts
+      - run: npm run test:browser -- browser-tests/original-reader.spec.ts browser-tests/studio-view.spec.ts
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
           name: original-reader-results
+          path: test-results/
+  studio-motion:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:browser -- browser-tests/studio-motion.spec.ts
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: studio-motion-results
           path: test-results/
   browser:
     runs-on: ubuntu-24.04
