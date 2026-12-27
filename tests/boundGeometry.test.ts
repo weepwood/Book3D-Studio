@@ -7,7 +7,7 @@ import {LeafMotion} from '../src/core/bound/motion'
 import {grabPath} from '../src/core/bound/grab'
 import {makeJacket} from '../src/core/bound/jacket'
 import {blockRows,blockSlot,makeBlock} from '../src/core/bound/block'
-import {bindingSection,arcLength,COLUMNS,hingePoint,layerDepth,traceSheet,type Section,type Span} from '../src/core/bound/section'
+import {bindingSection,arcLength,COLUMNS,HINGE_STEPS,hingePoint,layerDepth,traceSheet,type Section,type Span} from '../src/core/bound/section'
 import {scanMeshContacts} from '../src/core/meshContacts'
 import {containmentProbe,selfContactProbe,weldedTopology} from '../src/core/solidContacts'
 
@@ -151,11 +151,16 @@ describe('embedded binding solids',()=>{
         const uv=trace.filter((_,i)=>i%3===2)
         if(stations)expect(uv).toEqual(stations)
         stations=uv
-        for(const end of [2,19,31,COLUMNS-1]){
+        for(const end of [2,HINGE_STEPS-1,HINGE_STEPS+1,HINGE_STEPS+2,31,COLUMNS]){
           traceSheet(b,span,face,.7,partial.fill(NaN),end)
           expect(partial.subarray(0,3*end)).toEqual(trace.subarray(0,3*end))
           expect(partial.subarray(3*end).every(Number.isNaN)).toBe(true)
+          traceSheet(b,span,face,.7,partial.fill(NaN),end,end-2)
+          expect(partial.subarray(3*(end-2),3*end)).toEqual(trace.subarray(3*(end-2),3*end))
         }
+        traceSheet(b,span,face,-1,partial)
+        traceSheet(b,span,face,.7,partial,COLUMNS,HINGE_STEPS)
+        expect(partial).toEqual(trace)
       }
     }
   })

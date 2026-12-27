@@ -64,7 +64,9 @@ export function grabPath(c:Dimensions,motion:LeafMotion,materialU:number,
     const b=bindingSection(c,1,span.lo+(span.hi-span.lo)*progress)
     span.lift=motion.turnLift(progress)
     span.progress=liftedProgress(progress,span.lift)
-    traceSheet(b,span,back?span.hi:span.lo,row,trace,j?j/3+1:COLUMNS)
+    // Once located, only the two samples bracketing the finger are read.
+    const right=j/3
+    traceSheet(b,span,back?span.hi:span.lo,row,trace,j?right+1:COLUMNS,j?right-1:0)
     if(!j){
       j=3
       while(j<trace.length-3&&trace[j+2]<u)j+=3

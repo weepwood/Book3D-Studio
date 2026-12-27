@@ -1,4 +1,4 @@
-import {arcLength,COLUMNS,layerDepth,traceSheet,smooth,type Span,type Section} from './section'
+import {arcLength,COLUMNS,HINGE_STEPS,layerDepth,traceSheet,smooth,type Span,type Section} from './section'
 
 // A resting stack is an extrusion. Only the moving packet twists.
 export const blockRows=[2,13,2] as const
@@ -79,7 +79,9 @@ export function makeBlock(rows:number,arrays:Pick<typeof globalThis,'Float32Arra
       const level=face?span.hi:span.lo
       for(let row=0;row<rows;row++){
         const v=row/(rows-1)
-        if(!row || span.grip)traceSheet(b,span,level,2*v-1,sample)
+        // Every row on this face has the same sewn arc. Keep that prefix
+        // in sample. Without corner twist the entire contour is identical.
+        if(!row || (span.grip&&b.corner))traceSheet(b,span,level,2*v-1,sample,COLUMNS,row?HINGE_STEPS:0)
         const base=faceSize*face+row*COLUMNS
         for(let col=0;col<COLUMNS;col++){
           const i=base+col,p=3*i,r=3*col

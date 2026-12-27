@@ -181,8 +181,12 @@ function crownSlope(rise:number,t:number){
 
 // Three packed values per station: x, z and the unrolled material U.
 // The same samples are consumed by visible faces, edge walls, raycasts
-// and the renderer's depth pass.
-export function traceSheet(b:Section,span:Span,boundary:number,row:number,out:Float64Array,columns=COLUMNS){
+// and the renderer's depth pass. Only the requested interval needs valid
+// output. The hinge has a closed form, so we can start directly at the
+// first requested station inside it. The free sheet still needs every
+// integration step from the hinge through the last requested point.
+export function traceSheet(b:Section,span:Span,boundary:number,row:number,out:Float64Array,
+  columns=COLUMNS,firstNeeded=0){
   const p=span.progress,angle=b.aperture*p-b.back
   const root=b.stock-boundary*b.sheet
   const depth=layerDepth(b,span,boundary),clearance=depth-root,arc=arcLength(b,angle,depth)
@@ -211,7 +215,7 @@ export function traceSheet(b:Section,span:Span,boundary:number,row:number,out:Fl
   const pressed=span.pressure&&pressedSheet(b,span,boundary,row,angle,arc,lag,spread,lift)
   const dense=b.hinge
   let last=0
-  for(let j=0;j<columns;j++){
+  for(let j=Math.min(firstNeeded,HINGE_STEPS);j<columns;j++){
     const s=j<=HINGE_STEPS?dense*j/HINGE_STEPS:dense+stations[j-HINGE_STEPS]*(b.length-dense)
     if(!j)hingePoint(b,angle,root,0,v)
     else if(s<=arc){
