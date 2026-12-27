@@ -4,6 +4,8 @@ import {openBrowser,url} from './studio-browser.mjs'
 import {mkdir,writeFile} from 'node:fs/promises'
 
 const dir='test-results/studio-poses'
+const modes=['open','turn','joint','top','side','oblique']
+const steps=[0,25,50,75,100]
 const samples=[
   {pageCount:2,pageIndex:0,title:'Field Journal',spineStyle:'square',coverColor:'#76392e',inkColor:'#ead5a5'},
   {pageCount:3,pageIndex:0,width:235,height:145,finish:'matte',title:'Modern Systems',
@@ -17,8 +19,14 @@ async function pose({mode,percent}){
   const driver=window.studioDriver,m=driver.motion,c=driver.c
   const angle=mode==='open'?percent*1.8:180
   const turning=mode!=='open'&&percent>0
-  const joint=mode==='joint'
-  window.studioPose(joint?'top':'perspective',false,1)
+  const joint=mode==='joint',sloped=mode==='oblique'
+  const view=joint||mode==='top'?'top':mode==='side'?'side':sloped?'front':'perspective'
+  window.studioPose(view,false,1)
+  // The close-up and the full top view use the same axis. Explicitly
+  // reset the lens between poses even when the preset did not change.
+  const rad=Math.PI/180
+  window.studioRestore({...window.studioRemember(),zoom:1,panX:0,panY:0,
+    x:sloped?-34*rad:0,y:sloped?42*rad:0})
   m.sync(c.pageCount,c.pageIndex,angle,c.pageDuration,true)
   if(turning){
     if(!m.grab(1,-.92))throw Error('无法抓取右页')
@@ -49,7 +57,9 @@ async function pose({mode,percent}){
     r.onerror=reject
     r.readAsDataURL(png)
   })
-  return {src,opening,progress,settled}
+  const {zoom,x,y}=window.studioRemember()
+  const {position,scale}=driver.pivot
+  return {src,opening,progress,settled,view,zoom,x,y,pose:{x:position.x,y:position.y,scale:scale.x}}
 }
 
 const browser=await openBrowser()
@@ -70,7 +80,7 @@ try{
     await page.locator('.original-status').waitFor({state:'hidden'})
     const frame=page.frames().find(f=>f.url().includes('studio=1'))
     await mkdir(dir+'/'+sample.pageCount,{recursive:true})
-    for(const mode of ['open','turn','joint'])for(const percent of [0,25,50,75,100]){
+    for(const mode of modes)for(const percent of steps){
       const {src,...readback}=await frame.evaluate(pose,{mode,percent})
       const file=sample.pageCount+'/'+mode+'-'+percent+'.png'
       const bytes=Buffer.from(src.split(',')[1],'base64')
@@ -79,7 +89,7 @@ try{
       frames.push({file,mode,percent,...readback})
     }
     await page.close()
-    console.log(sample.pageCount+' 页 · 15 张')
+    console.log(sample.pageCount+' 页 · '+modes.length*steps.length+' 张')
   }
   await writeFile(dir+'/poses.json',JSON.stringify({browser:browser.version(),samples,frames},null,2))
   console.log(dir)
