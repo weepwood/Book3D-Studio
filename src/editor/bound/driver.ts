@@ -1,5 +1,5 @@
 import {installInput,type Host} from './input'
-import {alignCamera,fitBook,measureViewport,tableZ} from './framing'
+import {alignCamera,fitBook,measureViewport,placeBook,tableZ} from './framing'
 import type * as T from 'three'
 import type {BookConfig} from '../../core/schema'
 import {bindingSection,smooth} from '../../core/bound/section'
@@ -196,13 +196,12 @@ export class StudioDriver{
     this.pivot.rotation.set((fixed?.[0]??(c.pitch+4-24*f)*rad)+pose.x,
       (fixed?.[1]??(c.yaw+58-30*f)*rad)+pose.y,fixed?0:(1-f)*3*rad,'YXZ')
     const viewport=this.viewport
-    alignCamera(camera,viewport.width,viewport.height)
+    alignCamera(camera,viewport.width,viewport.height,pose.zoom)
     this.pivot.scale.setScalar(1)
     this.pivot.updateMatrix()
     const sheets=this.blocks.filter(block=>block.mesh.visible).map(block=>block.mesh.geometry.attributes.position.array)
     const fit=fitBook(b,viewport,this.pivot.matrix,!fixed&&!orbit,sheets)
-    this.pivot.scale.setScalar(pose.zoom*fit.scale)
-    this.pivot.position.set(pose.panX+fit.x*pose.zoom,pose.panY+fit.y,tableZ)
+    placeBook(this.pivot,fit,pose)
     if(this.floor?.parent){
       // Rest the shadow receiver a little behind the furthest corner. In
       // perspective its incline follows the book, keeping it close to the

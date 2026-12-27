@@ -4,11 +4,19 @@ import {boardPoint,smooth,type Section} from '../../core/bound/section'
 const distance=150,worldHeight=28.5
 export const tableZ=-36
 
-export function alignCamera(camera:T.PerspectiveCamera,width:number,height:number){
+export function placeBook(pivot:T.Object3D,fit:{scale:number,x:number,y:number},pose:{zoom:number,panX:number,panY:number}){
+  // Optical zoom does not change thickness, depth precision, shadow-map
+  // coverage or clipping. Keep pan measured in screen-space units.
+  pivot.scale.setScalar(fit.scale)
+  pivot.position.set(fit.x+pose.panX/pose.zoom,fit.y+pose.panY/pose.zoom,tableZ)
+}
+
+export function alignCamera(camera:T.PerspectiveCamera,width:number,height:number,zoom=1){
   camera.position.set(0,0,tableZ+distance)
   camera.rotation.set(0,0,0)
-  camera.near=4
+  camera.near=24
   camera.far=450
+  camera.zoom=zoom
   camera.fov=Math.atan(worldHeight/(2*distance))*360/Math.PI
   camera.aspect=width/height
   camera.updateProjectionMatrix()
@@ -35,7 +43,7 @@ export function fitBook(b:Section,extents:Viewport,matrix:T.Matrix4,reading:bool
   const {side,above,below,height}=extents
   const lens=distance*height/worldHeight
   const r=matrix.elements
-  let left=Infinity,right=-Infinity,bottom=Infinity,top=-Infinity
+  let left=Infinity,right=-Infinity,bottom=Infinity,top=-Infinity,depth=0
   // Both height endpoints are affine in the transformed Y coordinate.
   // Their support values are constant across all XZ samples in this pose.
   const half=b.height/2,dy=r[6]/lens
@@ -47,6 +55,7 @@ export function fitBook(b:Section,extents:Viewport,matrix:T.Matrix4,reading:bool
     right=Math.max(right,px+side*pz+rightPad)
     bottom=Math.min(bottom,py-below*pz-lowerPad)
     top=Math.max(top,py+above*pz+upperPad)
+    depth=Math.max(depth,Math.abs(pz))
   }
   const p={x:0,z:0}
   for(const front of [false,true]){
@@ -65,6 +74,9 @@ export function fitBook(b:Section,extents:Viewport,matrix:T.Matrix4,reading:bool
   if(reading&&reserve>0){
     edge(0,(b.width+b.halfCore)*reserve)
   }
-  const scale=distance/lens*Math.min(2*side/(right-left),(above+below)/(top-bottom))
+  // Tall books viewed straight down their spine can fill only a sliver
+  // of an ultrawide viewport. Keep even that pose in front of the lens.
+  const scale=distance/lens*Math.min(2*side/(right-left),(above+below)/(top-bottom),
+    .68/(depth+half*Math.abs(dy)))
   return {scale,x:-(left+right)*scale/2,y:(above-below)*distance/(2*lens)-(bottom+top)*scale/2}
 }

@@ -1,12 +1,12 @@
 /// <reference types="vite/client" />
 import {describe,it,expect} from 'vitest'
-import {Euler,Matrix4,PerspectiveCamera,Vector3} from 'three'
+import {Euler,Matrix4,Object3D,PerspectiveCamera,Vector3} from 'three'
 import {defaults,type BookConfig} from '../src/core/schema'
 import {LeafMotion} from '../src/core/bound/motion'
 import {bindingSection,smooth} from '../src/core/bound/section'
 import {blockRows,blockSlot,makeBlock} from '../src/core/bound/block'
 import {makeJacket} from '../src/core/bound/jacket'
-import {alignCamera,fitBook,tableZ} from '../src/editor/bound/framing'
+import {alignCamera,fitBook,placeBook,tableZ} from '../src/editor/bound/framing'
 
 const cases:Partial<BookConfig>[]=[
   {},{width:250,height:120,pageCount:40},
@@ -22,6 +22,37 @@ const views=[[894,766],[490,766],[390,690],[320,580],[970,425],[1440,860],[590,8
 })
 const divisions=import.meta.env.MODE==='sweep'?40:4
 describe('default camera and toolbar clearance',()=>{
+  it('zooms at the lens without pushing an edge-on jacket past either clipping plane',()=>{
+    const camera=new PerspectiveCamera(),pivot=new Object3D(),v=new Vector3()
+    const jacket=makeJacket()
+    for(const [width,height] of [[1920,600],[390,780],[3440,370]]){
+      const frame={width,height,side:width/2-20,above:height/2-60,below:height/2-98}
+      for(const [w,h] of [[250,120],[90,320],[150,220]]){
+        const c={...defaults,width:w,height:h,thickness:8}
+        for(const opening of [0,.5,1])for(const yaw of [-90,-45,0,90]){
+          const b=bindingSection(c,opening,3)
+          jacket.update(b,c)
+          pivot.rotation.set(Math.PI/2,yaw*Math.PI/180,0,'YXZ')
+          const fit=fitBook(b,frame,new Matrix4().makeRotationFromEuler(pivot.rotation),false)
+          let min=Infinity,max=-Infinity
+          for(const zoom of [1,4]){
+            alignCamera(camera,width,height,zoom)
+            placeBook(pivot,fit,{zoom,panX:1,panY:0})
+            pivot.updateMatrixWorld()
+            expect(camera.zoom).toBe(zoom)
+            expect(pivot.scale.z).toBe(fit.scale)
+            expect((pivot.position.x-fit.x)*zoom).toBeCloseTo(1)
+            for(let k=0;k<jacket.position.length;k+=3){
+              v.fromArray(jacket.position,k).applyMatrix4(pivot.matrixWorld).project(camera)
+              min=Math.min(min,v.z);max=Math.max(max,v.z)
+            }
+          }
+          expect(min).toBeGreaterThan(-1)
+          expect(max).toBeLessThan(1)
+        }
+      }
+    }
+  })
   for(const sample of cases){
     const c={...defaults,...sample,pageCurl:1,pageCorner:1,coverFlex:1,pageCoupling:0,cornerRadius:4}
     const n=Math.ceil(c.pageCount/2)
