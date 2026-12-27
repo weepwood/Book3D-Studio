@@ -60,3 +60,5 @@
   .app .actions {gap: 3px}
   .app .actions button {padding-inline: 6px}
 }
+.original-status button {pointer-events:auto; margin-left:8px}
+.page-counter[aria-busy="true"] {text-decoration:underline dotted; text-underline-offset:4px}

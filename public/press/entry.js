@@ -68,52 +68,43 @@ TURBOPACK.push(["studio.js",990001,e=>{
     return {lookInsideOpenProgressRef:nC2,lookInsideCoverProgressRef:nM2,
       lookInsidePreparePages:prepare,onLookInsideTopTexturesReady:pf}
   }
-  window.mountStudioBook=({pages,maps,thickness,stackThicknessPct,index,reading,onTurn,onRead,onReady,original=false,settings})=>{
+  window.mountStudioBook=({pages,maps,thickness,stackThicknessPct,index,reading,onTurn,onRead,onReady,original=false,settings,createDriver})=>{
     window.studioMaps=maps
-    if(!original)window.studioConfigure(settings)
     const material={...base.material.material,thickness}
     if (maps) Object.assign(material,{
       bumpMapBase:settings.finish==='cloth'?'shared_bump_buckram':'shared_bump_paper',
       bumpScaleBase:settings.finish==='gloss' ? .008 : settings.finish==='matte' ? .025 : .045,
       foilOpacity:settings.finish==='gloss'?1.35:.45,bumpScaleCustom:.08
     })
-    // Reserve one endpaper leaf on each side, outside Studio's page numbering.
-    const offset=original?0:1
-    // Color strings fall back to the demo logo in the page shader.
-    let endpaper
     if(!original){
-      const paper=document.createElement('canvas')
-      paper.width=paper.height=16
-      const ctx=paper.getContext('2d')
-      ctx.fillStyle=settings.paperColor
-      ctx.fillRect(0,0,16,16)
-      window.studioPaper=paper
-      endpaper=paper.toDataURL()
+      const kit=e.i(32369)
+      window.studioDriver=createDriver({
+        Float32Array,Uint16Array,Group:kit.C9,Mesh:kit.kE,BufferGeometry:kit.ld,BufferAttribute:kit.f5,
+        MeshPhongMaterial:kit.Z8,CanvasTexture:kit.Nk,
+        Raycaster:kit.zx,Vector2:kit.wq,Vector3:kit.cE,SRGBColorSpace:kit.nj
+      })
+      const source={...base,stackThicknessPct,tintedLeaves:undefined,folios:undefined,
+        pageImages:[],pageCount:settings.pageCount+4,pageColor:settings.paperColor,
+        material:{...base.material,material}}
+      dom.createRoot(document.getElementById('root')).render(r.createElement(book.I,{
+        books:[source],skipIntro:true,scrollProgress:0,activeBookIndex:0,rotationVelocityRef:velocity,
+        isDetailOpen:true,detailBookIndex:0,frameloopPaused:true,
+        onFirstBookReady:()=>window.studioDriver.loaded()
+      }))
+      return
     }
-    const images=original?pages:[endpaper,endpaper,...pages,...(pages.length%2?[endpaper]:[]),endpaper,endpaper]
-    const initialBooks=[original?base:{...base,stackThicknessPct,tintedLeaves:undefined,folios:undefined,pageColor:settings.paperColor,material:{...base.material,material},pageImages:images,
-      pageCount:images.length,startPage:index+offset}]
+    const books=[base]
     let current=index, opened=reading
     function Viewer(){
       const [page,setPage]=r.useState(index), [read,setRead]=r.useState(reading)
-      const [params,edit]=r.useState(settings)
-      const [books,setBooks]=r.useState(initialBooks)
-      window.studioFirstPage=image=>setBooks(([source])=>{
-        const pageImages=source.pageImages.slice()
-        pageImages[2]=image
-        return [{...source,pageImages}]
-      })
-      const opening=useOpening(read,read?180:params?.opening??0)
-      if(!original)window.studioCoverProgress=opening.lookInsideCoverProgressRef
+      const opening=useOpening(read,read?180:0)
       const turn=r.useCallback(update=>{
-        // Studio owns the saved position. Ignore the website's localStorage restore.
+        // Navigation owns the saved position in the standalone demo.
         if(typeof update!=='function') return
         const next=Math.max(0,Math.min(Math.ceil(pages.length/2),update(current)))
-        if(next===current && !original){onRead(false);return}
         if(next!==current){current=next;setPage(next);onTurn(next)}
       },[])
-      window.updateStudioBook=(value,state,next)=>{
-        if(next){window.studioConfigure(next);edit(next)}
+      window.updateStudioBook=(value,state)=>{
         current=value
         opened=state
         setPage(value)
@@ -122,9 +113,9 @@ TURBOPACK.push(["studio.js",990001,e=>{
       }
       return r.createElement(book.I,{books,skipIntro:true,scrollProgress:0,activeBookIndex:0,
         rotationVelocityRef:velocity,isDetailOpen:true,detailBookIndex:0,...opening,
-        lookInsidePageInteractionOpen:read,lookInsidePageIndex:page+offset,setLookInsidePageIndex:turn,
-        onFirstBookReady:onReady,onDetailBookClick:()=>{if(!opened && (!params||params.interaction==='click'))onRead(true)},
-        onLookInsideDragOpen:()=>{if(!params||params.interaction==='click')onRead(true)},onLookInsideDragClose:()=>onRead(false)})
+        lookInsidePageInteractionOpen:read,lookInsidePageIndex:page,setLookInsidePageIndex:turn,
+        onFirstBookReady:onReady,onDetailBookClick:()=>{if(!opened)onRead(true)},
+        onLookInsideDragOpen:()=>onRead(true),onLookInsideDragClose:()=>onRead(false)})
     }
     addEventListener('keydown',event=>{
       if(event.key==='Escape')onRead(false)

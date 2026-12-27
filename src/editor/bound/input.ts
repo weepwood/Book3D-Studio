@@ -1,0 +1,231 @@
+import type * as T from 'three'
+import type {BookConfig} from '../../core/schema'
+import {READ_ANGLE} from '../../core/pages'
+import {grabPath} from '../../core/bound/grab'
+import type {LeafMotion} from '../../core/bound/motion'
+import {smooth,type Span} from '../../core/bound/section'
+import type {Kit,Store} from './runtime'
+
+type Pose={x:number,y:number,panX:number,panY:number,zoom:number}
+export type Host=Window & {
+  studioTransform:()=>{view:string,orbit:boolean,pose:Pose}
+  studioZoom:(factor:number)=>void
+}
+type Events={onTurn:(index:number)=>void,onRead:(read:boolean)=>void}
+type Hit={side:number,grip:number,u:number}
+type Point={x:number,y:number}
+type Press={
+  start:Point,last:Point,time:number,id:number
+  mode:'rotate'|'pan'|'read'|'cover'
+  hit:Hit
+  path?:(dx:number)=>number
+  moved:boolean
+  initial:number
+}
+export function installInput(host:Host,kit:Kit,store:Store,book:T.Group,motion:LeafMotion,
+  config:()=>BookConfig,reduced:MediaQueryList,events:Events,request:()=>void){
+  host.document.body.tabIndex=0
+  const {camera}=store,ray=new kit.Raycaster(),mouse=new kit.Vector2(),vector=new kit.Vector3()
+  const pointers=new Map<number,Point>()
+  const pose=host.studioTransform().pose
+  const orbit=()=>host.studioTransform().orbit
+  const reading=()=>config().opening>=READ_ANGLE
+  const distance=(a:Point,b:Point)=>Math.hypot(a.x-b.x,a.y-b.y)
+  const midpoint=(a:Point,b:Point)=>({x:(a.x+b.x)/2,y:(a.y+b.y)/2})
+  const pan=(a:Point,b:Point)=>{
+    const unit=28.5/Math.max(1,host.innerHeight)
+    pose.panX+=(b.x-a.x)*unit
+    pose.panY-=(b.y-a.y)*unit
+  }
+  let press:Press|undefined,pinch:{length:number,center:Point}|undefined
+  let hover=0,hoverPoint:Point|undefined
+  function hitTest(p:Point):Hit|undefined{
+    mouse.set(p.x/host.innerWidth*2-1,1-p.y/host.innerHeight*2)
+    ray.setFromCamera(mouse,camera)
+    const meshes=book.children.filter(node=>node.visible&&(node.userData.span||!reading()))
+    const hit=ray.intersectObjects(meshes,true)[0]
+    if(!hit)return
+    const span=hit.object.userData.span as Span|undefined
+    if(!span)return {side:0,grip:0,u:1}
+    const local=hit.object.worldToLocal(hit.point)
+    const face=hit.face?.materialIndex
+    const u=hit.uv&&face!==2?(face?1-hit.uv.x:hit.uv.x):1
+    return {side:span.progress>.5?-1:1,grip:Math.min(1,Math.max(-1,20*local.y/config().height)),u}
+  }
+  function clearHover(){
+    if(hover)host.cancelAnimationFrame(hover)
+    hover=0
+    hoverPoint=undefined
+    motion.hint(0,0,0)
+    host.document.body.style.cursor=''
+    if(motion.busy)request()
+  }
+  function showHover(){
+    hover=0
+    if(!hoverPoint||press||pinch||orbit()||motion.turn)return
+    const c=config()
+    if(!reading()){
+      if(c.interaction==='hover'&&!reduced.matches){
+        pose.x=(hoverPoint.y/host.innerHeight-.5)*.45
+        pose.y=(hoverPoint.x/host.innerWidth-.5)*.6
+        request()
+      }else host.document.body.style.cursor=c.interaction==='orbit'?'grab':hitTest(hoverPoint)?'pointer':''
+      return
+    }
+    const hit=hitTest(hoverPoint)
+    host.document.body.style.cursor=hit?'grab':''
+    if(!hit||reduced.matches){clearHover();return}
+    const amount=c.pageHover*.18*smooth((hit.u-.53)/.44)*(.48+.52*Math.abs(hit.grip))
+    motion.hint(hit.side,hit.grip,amount)
+    if(motion.busy)request()
+  }
+  const ignore=(e:Event)=>{e.stopImmediatePropagation();if(e.cancelable)e.preventDefault()}
+  const wheel=(e:WheelEvent)=>{
+    ignore(e)
+    host.studioZoom(Math.exp(-e.deltaY*.001*(e.deltaMode===1?16:1)))
+  }
+  function finish(cancel:boolean,time:number){
+    const p=press
+    if(!p)return
+    press=undefined
+    host.document.body.style.cursor=''
+    const c=config()
+    if(p.mode==='read'){
+      if(p.path&&motion.turn?.held){
+        if(time-p.time>90)motion.turn.velocity=0
+        const index=motion.release(cancel,c.pageDuration,reduced.matches)
+        if(index!==c.pageIndex)events.onTurn(index)
+        request()
+      }else if(!cancel&&!p.moved){
+        const index=motion.target+p.hit.side
+        if(index<0||index>motion.leaves-2)events.onRead(false)
+        else events.onTurn(index)
+      }
+    }else if(p.mode==='cover'){
+      if(!cancel&&(!p.moved||motion.opening>.44))events.onRead(true)
+      else if(p.moved){motion.sync(c.pageCount,c.pageIndex,c.opening,c.pageDuration,reduced.matches);request()}
+    }
+  }
+  function cancel(){
+    finish(true,0)
+    clearHover()
+    pointers.clear()
+    pinch=undefined
+  }
+  function down(e:PointerEvent){
+    ignore(e)
+    if(e.button>2)return
+    const point={x:e.clientX,y:e.clientY}
+    host.document.body.focus({preventScroll:true})
+    host.document.body.setPointerCapture(e.pointerId)
+    pointers.set(e.pointerId,point)
+    if(pointers.size===2){
+      finish(true,e.timeStamp)
+      clearHover()
+      const [a,b]=[...pointers.values()]
+      pinch={center:midpoint(a,b),length:Math.max(1,distance(a,b))}
+      return
+    }
+    if(pointers.size!==1||press)return
+    const c=config(),rotate=orbit()||(!reading()&&c.interaction==='orbit')
+    const mode=e.button?'pan':rotate?'rotate':reading()?'read':'cover'
+    if(mode==='cover'&&c.interaction!=='click')return
+    const hit=mode==='pan'||mode==='rotate'?{side:0,u:0,grip:0}:hitTest(point)
+    if(!hit)return
+    press={id:e.pointerId,start:point,last:point,hit,time:e.timeStamp,mode,moved:false,initial:motion.opening}
+    host.document.body.style.cursor='grabbing'
+    if(mode==='read')motion.hint(hit.side,hit.grip,0)
+    if(motion.busy)request()
+  }
+  const project=(x:number,y:number,z:number)=>
+    vector.set(x,y,z).applyMatrix4(book.matrixWorld).project(camera).x*host.innerWidth/2
+  function move(e:PointerEvent){
+    ignore(e)
+    const point={x:e.clientX,y:e.clientY}
+    if(pointers.has(e.pointerId))pointers.set(e.pointerId,point)
+    if(pinch&&pointers.size===2){
+      const [a,b]=[...pointers.values()]
+      const center=midpoint(a,b),length=Math.max(1,distance(a,b))
+      pan(pinch.center,center)
+      host.studioZoom(length/pinch.length)
+      pinch={center,length}
+      return
+    }
+    const p=press
+    if(!p){
+      if(!pointers.size&&e.pointerType!=='touch'){
+        hoverPoint=point
+        if(!hover)hover=host.requestAnimationFrame(showHover)
+      }
+      return
+    }
+    if(e.pointerId!==p.id)return
+    const dx=point.x-p.start.x
+    if(!p.moved&&distance(p.start,point)<4)return
+    p.moved=true
+    if(p.mode==='read'){
+      if(!p.path){
+        if(Math.abs(dx)<4||!motion.grab(p.hit.side,p.hit.grip))return
+        p.path=grabPath(config(),motion,p.hit.u,project,Math.min(180,host.innerWidth*.5))
+      }
+      const progress=p.path(dx)
+      const last=motion.turn!
+      const speed=(progress-last.p)*1000/Math.max(8,e.timeStamp-p.time)
+      motion.scrub(progress,Math.max(-4,Math.min(4,last.velocity*.35+speed*.65)))
+    }else if(p.mode==='cover'){
+      motion.moveCover(p.initial-dx/Math.max(110,host.innerWidth*.45))
+    }else if(p.mode==='pan')pan(p.last,point)
+    else{
+      pose.x+=(point.y-p.last.y)*.008
+      pose.y+=(point.x-p.last.x)*.008
+    }
+    p.last=point;p.time=e.timeStamp
+    request()
+  }
+  function up(e:PointerEvent){
+    ignore(e)
+    pointers.delete(e.pointerId)
+    if(pointers.size<2)pinch=undefined
+    if(press?.id===e.pointerId)finish(e.type!=='pointerup',e.timeStamp)
+  }
+  function leave(){
+    if(press)return
+    clearHover()
+    if(!reading()&&config().interaction==='hover'){
+      pose.x=pose.y=0
+      request()
+    }
+  }
+  function key(e:KeyboardEvent){
+    if(e.isComposing||e.ctrlKey||e.altKey||e.metaKey)return
+    if(e.key==='Escape'){
+      ignore(e)
+      if(press)cancel()
+      else events.onRead(false)
+      return
+    }
+    if(!reading())return
+    const values:Record<string,number>={ArrowLeft:motion.target-1,ArrowRight:motion.target+1,Home:0,End:motion.leaves-2}
+    if(Object.hasOwn(values,e.key)){
+      ignore(e);cancel()
+      events.onTurn(Math.min(motion.leaves-2,Math.max(0,values[e.key])))
+    }
+  }
+  const hidden=()=>{if(host.document.hidden)cancel()}
+  const remove:(()=>void)[]=[]
+  function listen<K extends keyof WindowEventMap>(type:K,fn:(e:WindowEventMap[K])=>void){
+    host.addEventListener(type,fn,{capture:true,passive:false})
+    remove.push(()=>host.removeEventListener(type,fn,true))
+  }
+  listen('pointerdown',down);listen('pointermove',move);listen('pointerup',up)
+  listen('pointercancel',up);listen('lostpointercapture',up)
+  listen('wheel',wheel);listen('keydown',key);listen('contextmenu',ignore);listen('blur',cancel)
+  host.document.documentElement.addEventListener('pointerleave',leave)
+  host.document.addEventListener('visibilitychange',hidden)
+  return {cancel,dispose(){
+    remove.forEach(fn=>fn())
+    host.document.documentElement.removeEventListener('pointerleave',leave)
+    host.document.removeEventListener('visibilitychange',hidden)
+    if(hover)host.cancelAnimationFrame(hover)
+  }}
+}

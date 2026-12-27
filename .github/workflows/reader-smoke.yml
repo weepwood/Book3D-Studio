@@ -3,6 +3,10 @@ on:
   pull_request:
     paths:
       - 'src/core/binding.ts'
+      - 'src/core/bound/**'
+      - 'src/core/pageArt.ts'
+      - 'tests/bound*.test.ts'
+      - 'src/studio.css'
       - 'public/press/**'
       - 'scripts/extract-reader.cjs'
       - 'src/core/paperEdge.ts'
@@ -61,7 +65,8 @@ jobs:
           node-version: '22'
       - run: npm ci --no-audit --no-fund
       - run: npx playwright install --with-deps chromium
-      - run: npm run test:browser -- browser-tests/original-reader.spec.ts browser-tests/studio-view.spec.ts
+      - run: npm run test:binding
+      - run: npm run test:browser -- browser-tests/original-reader.spec.ts browser-tests/studio-view.spec.ts browser-tests/studio-motion.spec.ts
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

@@ -1,0 +1,168 @@
+import {RepeatWrapping,type CanvasTexture} from 'three'
+import type {BookConfig} from '../../core/schema'
+import {paperGrainPattern,printSample} from '../../core/pageArt'
+import {pageArtBox} from '../../core/binding'
+import type {Kit} from './runtime'
+
+type Page={texture:CanvasTexture,pending?:Promise<void>,failed?:boolean}
+
+function canvas(w:number,h:number){
+  const surface=document.createElement('canvas')
+  surface.width=w;surface.height=h
+  return surface
+}
+function paintFace(ctx:CanvasRenderingContext2D,c:BookConfig,index:number,image?:HTMLImageElement){
+  const {width:w,height:h}=ctx.canvas
+  const inset=Math.min(.24,.115+.19*(c.thickness-2*c.boardThickness)/c.width)
+  if(image){
+    const box=pageArtBox(index,w,h,image.naturalWidth,image.naturalHeight,inset)
+    ctx.drawImage(image,box.x,box.y,box.w,box.h)
+  }else printSample(ctx,c,index,Math.round(w*(inset-.075)))
+}
+async function decode(source?:string){
+  if(!source)return
+  const image=new Image()
+  image.src=source
+  await image.decode()
+  return image
+}
+function background(surface:HTMLCanvasElement,color:string){
+  const ctx=surface.getContext('2d')!
+  ctx.fillStyle=color;ctx.fillRect(0,0,surface.width,surface.height)
+  ctx.fillStyle=paperGrainPattern(ctx);ctx.fillRect(0,0,surface.width,surface.height)
+  return ctx
+}
+
+// Aperiodic widths retain a little tonal variation after mip filtering.
+// One tile spans 8 mm of thickness. The UV origin is the same on adjoining
+// blocks so the edge grain does not restart when a leaf is lifted.
+function cutPaper(color:string){
+  const surface=canvas(512,128)
+  const ctx=background(surface,color)
+  let seed=61
+  const rand=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296}
+  for(let x=0;x<512;){
+    const band=Math.round(10+rand()*14)
+    ctx.fillStyle='rgba(57,40,19,'+rand()*.095+')'
+    ctx.fillRect(x,0,band,128)
+    ctx.fillStyle='rgba(43,31,15,'+(.16+rand()*.18)+')'
+    ctx.fillRect(x,0,2,128)
+    ctx.fillStyle='#fffef134';ctx.fillRect(x+2,0,3,128)
+    x+=band
+  }
+  return surface
+}
+
+export class PageCache {
+  private entries=new Map<number,Page>()
+  private config:BookConfig
+  private edge?:CanvasTexture
+  private sizeTimer?:number
+  private warmTimer?:number
+  private pending?:BookConfig
+  constructor(private kit:Kit,c:BookConfig,private refresh:()=>void){
+    this.config=c
+  }
+  update(c:BookConfig){
+    const old=this.config
+    const changed=old.pageImages!==c.pageImages||old.pageCount!==c.pageCount||
+      old.paperColor!==c.paperColor||old.title!==c.title||old.pageBleed!==c.pageBleed
+    const resized=old.width!==c.width||old.height!==c.height||old.thickness!==c.thickness||old.boardThickness!==c.boardThickness||old.pageInset!==c.pageInset
+    if(!changed&&resized){
+      // Geometry follows the slider immediately. Reflow the text only
+      // once at the final size, or synchronously before a PNG capture.
+      this.pending=c
+      clearTimeout(this.sizeTimer)
+      this.sizeTimer=window.setTimeout(()=>{this.flush();this.refresh()},120)
+      return
+    }
+    clearTimeout(this.sizeTimer)
+    this.pending=undefined
+    if(changed)this.clear()
+    this.config=c
+  }
+  flush(){
+    if(!this.pending)return false
+    this.config=this.pending
+    this.clear()
+    return true
+  }
+  private fromCanvas(surface:HTMLCanvasElement){
+    const texture=new this.kit.CanvasTexture(surface)
+    texture.colorSpace=this.kit.SRGBColorSpace
+    texture.anisotropy=4
+    return texture
+  }
+  edges(){
+    if(!this.edge){
+      this.edge=this.fromCanvas(cutPaper(this.config.paperColor))
+      this.edge.wrapS=this.edge.wrapT=RepeatWrapping
+    }
+    return this.edge
+  }
+  face(page:number){
+    const c=this.config,index=page>=0&&page<c.pageCount?page:-1
+    const old=this.entries.get(index)
+    if(old){
+      this.entries.delete(index)
+      this.entries.set(index,old)
+      return old.texture
+    }
+    const ratio=(c.width-c.pageInset)/(c.height-2*c.pageInset)
+    const surface=index===-1?canvas(256,256):canvas(Math.round(Math.min(1440,1440*ratio)),Math.round(Math.min(1440,1440/ratio)))
+    const ctx=background(surface,c.paperColor)
+    const entry:Page={texture:this.fromCanvas(surface)}
+    this.entries.set(index,entry)
+    if(index>=0){
+      const other=index^1
+      const bleed=c.pageBleed>0&&other<c.pageCount
+      const paint=(own?:HTMLImageElement,reverse?:HTMLImageElement)=>{
+        if(this.entries.get(index)!==entry)return
+        paintFace(ctx,c,index,own)
+        if(bleed){
+          ctx.save()
+          ctx.globalAlpha=c.pageBleed*(reverse?1:.68)
+          ctx.globalCompositeOperation='multiply'
+          ctx.translate(surface.width,0);ctx.scale(-1,1)
+          paintFace(ctx,c,other,reverse)
+          ctx.restore()
+        }
+        entry.texture.needsUpdate=true
+      }
+      const front=c.pageImages[index],back=bleed?c.pageImages[other]:undefined
+      if(front||back){
+        entry.pending=Promise.all([decode(front),decode(back)]).then(([a,b])=>{
+          if(this.entries.get(index)!==entry)return
+          paint(a,b)
+          this.refresh()
+        }).catch(()=>{entry.failed=true})
+      }else paint()
+    }
+    if(this.entries.size>9){
+      const first=this.entries.keys().next().value!
+      this.entries.get(first)!.texture.dispose()
+      this.entries.delete(first)
+    }
+    return entry.texture
+  }
+  warm(index:number){
+    clearTimeout(this.warmTimer)
+    this.warmTimer=window.setTimeout(()=>{
+      for(const n of [2*index+1,2*index+2,2*index-2,2*index-3]){
+        if(n>=0&&n<this.config.pageCount)this.face(n)
+      }
+    },48)
+  }
+  async ready(){
+    await Promise.all(Array.from(this.entries.values(),p=>p.pending))
+    if([...this.entries.values()].some(p=>p.failed))throw Error('内页贴图加载失败')
+  }
+  clear(){
+    clearTimeout(this.warmTimer);clearTimeout(this.sizeTimer)
+    this.pending=undefined
+    this.entries.forEach(p=>p.texture.dispose())
+    this.entries.clear()
+    this.edge?.dispose()
+    this.edge=undefined
+  }
+}

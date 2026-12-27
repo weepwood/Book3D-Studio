@@ -1,0 +1,143 @@
+import {test,expect,type Page} from '@playwright/test'
+import type {StudioDriver} from '../src/editor/bound/driver'
+
+type Studio=Window & {studioDriver:StudioDriver,studioRemember:()=>{zoom:number}}
+async function start(page:Page,config:Record<string,unknown>={}){
+  const errors:string[]=[]
+  page.on('pageerror',error=>errors.push(error.message))
+  page.on('console',msg=>{
+    if(msg.type()==='error'&&/WebGL|Shader|GL_INVALID|THREE\./i.test(msg.text()))errors.push(msg.text())
+  })
+  await page.addInitScript(c=>{
+    if(top===self)localStorage.setItem('book3d.config',JSON.stringify({version:1,...c}))
+  },config)
+  await page.goto('/')
+  const iframe=page.locator('iframe[title="原版 3D 书本"]')
+  const body=page.frameLocator('iframe').locator('body')
+  await expect(body.locator('canvas').first()).toBeVisible({timeout:25000})
+  await expect(page.locator('.original-status')).toHaveCount(0,{timeout:30000})
+  const read=()=>body.evaluate(()=>(window as Studio).studioDriver.snapshot())
+  const stable=(index:number)=>expect.poll(read,{timeout:18000}).toMatchObject({idle:true,held:false,settled:index,target:index})
+  const count=page.locator('.page-counter')
+  const bounds=(await iframe.boundingBox())!
+  const xy=(u:number,v:number)=>[bounds.x+bounds.width*u,bounds.y+bounds.height*v] as const
+  return {read,stable,count,body,errors,xy,iframe}
+}
+
+test('抓住书角、拖回、失焦取消与落页使用同一页码',async({page})=>{
+  const {read,stable,count,xy,body,errors}=await start(page,{opening:180})
+  const mouse=page.mouse
+  const move=(x:number,y:number,steps=1)=>mouse.move(...xy(x,y),{steps})
+  await stable(0)
+  await move(.81,.69);await mouse.down()
+  await move(.51,.57,7)
+  await expect.poll(read).toMatchObject({held:true,target:0,settled:0})
+  expect((await read()).progress).toBeGreaterThan(.2)
+  await move(.79,.62,5);await mouse.up()
+  await stable(0)
+  await mouse.down();await move(.32,.65,8)
+  await body.evaluate(()=>window.dispatchEvent(new Event('blur')))
+  await mouse.up()
+  await stable(0)
+  await move(.79,.62);await mouse.down();await move(.30,.52,9)
+  await expect.poll(read).toMatchObject({held:true})
+  await mouse.up()
+  await stable(1)
+  await expect(count).toHaveText('2–3 / 12')
+  await mouse.click(...xy(.27,.55))
+  await stable(0)
+  await expect(count).toHaveText('1 / 12')
+  expect(errors).toEqual([])
+})
+
+test('连续改目标、快速反向和首尾跳转最终收敛，空闲停止绘制',async({page})=>{
+  const {read,stable,count,body,errors}=await start(page,{opening:180,pageCount:39,pageDuration:1.6})
+  await stable(0)
+  await body.press('End')
+  await expect.poll(read).toMatchObject({target:20})
+  await expect.poll(async()=>Number((await read()).progress)).toBeGreaterThan(.04)
+  await body.press('Home')
+  await body.press('ArrowRight')
+  await stable(1)
+  await expect(count).toHaveText('2–3 / 39')
+  await body.press('End');await stable(20)
+  await expect(count).toHaveText('封底 / 39')
+  await body.press('ArrowLeft');await stable(19)
+  await expect(count).toHaveText('38–39 / 39')
+  const before=await read()
+  expect(before.triangles).toBeGreaterThan(0)
+  expect(before.triangles).toBeLessThan(30000)
+  expect(before.textures).toBeLessThan(34)
+  await page.waitForTimeout(850)
+  expect((await read()).frame).toBe(before.frame)
+  expect(errors).toEqual([])
+})
+
+test('调整开本、厚度、内页数量复用同一 WebGL 画布',async({page})=>{
+  const {read,stable,body,errors}=await start(page,{opening:180,pageIndex:2})
+  await stable(2)
+  const canvas=await body.locator('canvas').first().elementHandle()
+  const input=async(label:string,n:number)=>{
+    const field=page.getByLabel(label+' 数值')
+    await field.fill(String(n));await field.press('Enter')
+  }
+  for(let i=1;i<=10;i++)await input('宽度',150+3*i)
+  await input('总厚度',60)
+  await page.getByText('内页',{exact:true}).first().click()
+  await input('内页数量',40)
+  await expect.poll(read).toMatchObject({width:180,leaves:22})
+  await stable(2)
+  await expect(body.locator('canvas')).toHaveCount(1)
+  expect(await canvas!.evaluate(el=>el.isConnected&&el===document.querySelector('canvas'))).toBe(true)
+  expect((await read()).textures).toBeLessThan(34)
+  expect(errors).toEqual([])
+})
+
+test('减少动态效果即时落页，上下文恢复后可以继续阅读',async({page})=>{
+  await page.emulateMedia({reducedMotion:'reduce'})
+  const {read,stable,body,count,errors}=await start(page,{opening:180,pageCount:3})
+  await stable(0)
+  const frames=(await read()).frame
+  await body.press('ArrowRight')
+  await stable(1)
+  expect((await read()).frame-frames).toBeLessThan(5)
+  const supported=await body.evaluate(()=>{
+    const gl=document.querySelector('canvas')!.getContext('webgl2')!
+    const ext=gl.getExtension('WEBGL_lose_context')
+    if(!ext)return false
+    Object.assign(window,{restoreGraphics:()=>ext.restoreContext()})
+    ext.loseContext()
+    return true
+  })
+  expect(supported).toBe(true)
+  await expect(page.locator('.original-status')).toContainText('图形环境已中断')
+  await body.evaluate(()=>(window as Window & {restoreGraphics:()=>void}).restoreGraphics())
+  await expect(page.locator('.original-status')).toHaveCount(0,{timeout:20000})
+  await body.press('ArrowRight')
+  await stable(2)
+  await expect(count).toHaveText('封底 / 3')
+  expect(errors).toEqual([])
+})
+
+test('窄屏单指滑动和双指缩放互不触发额外翻页',async({page,context})=>{
+  await page.setViewportSize({width:390,height:844})
+  const {read,stable,xy,body,errors}=await start(page,{opening:180})
+  const session=await context.newCDPSession(page)
+  await session.send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:2})
+  const touch=(type:'touchStart'|'touchMove'|'touchEnd'|'touchCancel',...points:number[])=>
+    session.send('Input.dispatchTouchEvent',{type,touchPoints:points.map((u,id)=>{
+      const [x,y]=xy(u,.51)
+      return {x,y,id}
+    })})
+  await stable(0)
+  await touch('touchStart',.82);await touch('touchMove',.62);await touch('touchMove',.28)
+  await touch('touchEnd')
+  await stable(1)
+  await touch('touchStart',.23);await touch('touchMove',.56);await touch('touchCancel')
+  await stable(1)
+  await touch('touchStart',.28,.72);await touch('touchMove',.19,.81)
+  await touch('touchEnd')
+  await expect.poll(()=>body.evaluate(()=>(window as Studio).studioRemember().zoom)).toBeGreaterThan(1.2)
+  expect(await read()).toMatchObject({target:1,settled:1,held:false})
+  expect(errors).toEqual([])
+})

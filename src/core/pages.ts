@@ -1,3 +1,4 @@
+import {paperGrainPattern,passages,printSample} from './pageArt'
 import * as T from 'three'
 import type {BookConfig} from './schema'
 import {clamp} from './pagePhysics'
@@ -39,55 +40,12 @@ export function deformPage(g:T.BufferGeometry,w:number,h:number,p:number,curl:nu
   pos.needsUpdate=true;g.computeVertexNormals();g.computeBoundingSphere();g.computeBoundingBox()
 }
 
-const passages=[
-  ['01','A way of seeing','A book is an invitation to notice the details that usually go unseen. Begin with a question, then make room for an unexpected answer.'],
-  ['02','The shape of an idea','An idea becomes tangible through the choices we make: the materials, the scale, the space around it. Design is a practice of paying attention.'],
-  ['03','Small experiments','Build a small thing. Observe what happens. Keep what works and change what does not. The next attempt begins with what the last one taught us.'],
-  ['04','A slower rhythm','Some things reward patience. A page, a conversation, a careful observation: each makes time for a different kind of understanding.']
-]
-let grainTile:HTMLCanvasElement|null=null
-// Deterministic paper fibre tile baked into the page texture. It gives the
-// page a tactile surface even without the per-pixel shader grain (lite mode)
-// and avoids shimmering between software/hardware renderers.
-function paperGrainPattern(ctx:CanvasRenderingContext2D){
-  if(!grainTile){
-    const size=160,el=document.createElement('canvas');el.width=el.height=size
-    const g=el.getContext('2d')!,image=g.createImageData(size,size),data=image.data
-    let seed=0x9e3779b9
-    for(let i=0;i<size*size;i++){
-      seed=(Math.imul(seed,1664525)+1013904223)>>>0
-      const v=seed/4294967296,dark=v<.5
-      data[i*4]=dark?58:255;data[i*4+1]=dark?52:252;data[i*4+2]=dark?42:244
-      data[i*4+3]=dark?(v*2)*.075*255:((v-.5)*2)*.06*255
-    }
-    g.putImageData(image,0,0);grainTile=el
-  }
-  return ctx.createPattern(grainTile,'repeat')!
-}
 export function pageTexture(c:BookConfig,index:number,flip:boolean,invalidate:()=>void,width=960){
   const canvas=document.createElement('canvas');canvas.width=width;canvas.height=Math.round(width*c.height/c.width)
   const ctx=canvas.getContext('2d')!;ctx.fillStyle=index<0?c.coverColor:c.paperColor;ctx.fillRect(0,0,canvas.width,canvas.height)
-  const w=canvas.width,h=canvas.height,s=w/640,px=(n:number)=>n*s
+  const w=canvas.width,h=canvas.height,s=Math.min(w,h)/640,px=(n:number)=>n*s
   if(index>=0){ctx.save();ctx.fillStyle=paperGrainPattern(ctx);ctx.fillRect(0,0,w,h);ctx.restore()}
-  if(index>=0&&index<c.pageCount){
-    const [chapter,title,text]=passages[index%passages.length]
-    ctx.fillStyle='#38372e';ctx.font=px(18)+'px serif';ctx.fillText('FIELD NOTES  /  '+chapter,px(48),px(65))
-    ctx.strokeStyle='#a6a18e';ctx.beginPath();ctx.moveTo(px(48),px(84));ctx.lineTo(w-px(48),px(84));ctx.stroke()
-    ctx.font=px(38)+'px Georgia';ctx.fillText(index===0?c.title:title,px(48),h*.23,w-px(96))
-    ctx.font=px(24)+'px Georgia';let y=h*.34
-    let line=''
-    for(const word of text.split(' ')){
-      const next=line?line+' '+word:word
-      if(line && ctx.measureText(next).width>w-px(96)){
-        if(y>h-px(90))break
-        ctx.fillText(line,px(48),y)
-        y+=px(34)
-        line=word
-      }else line=next
-    }
-    if(line && y<=h-px(90))ctx.fillText(line,px(48),y)
-    ctx.font=px(18)+'px serif';ctx.textAlign='center';ctx.fillText(String(index+1),w/2,h-px(42))
-  }
+  printSample(ctx,c,index)
   const texture=new T.CanvasTexture(canvas);texture.colorSpace=T.SRGBColorSpace;texture.anisotropy=8
   if(flip){texture.repeat.x=-1;texture.offset.x=1}
   const own=canvas.cloneNode() as HTMLCanvasElement;own.getContext('2d')!.drawImage(canvas,0,0)
