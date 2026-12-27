@@ -7,7 +7,7 @@ import {grabPath,gripWidth} from '../src/core/bound/grab'
 import {bindingSection,COLUMNS,smooth} from '../src/core/bound/section'
 import {blockRows,blockSlot,makeBlock} from '../src/core/bound/block'
 import {makeJacket} from '../src/core/bound/jacket'
-import {alignCamera,fitBook,orientBook,panUnit,placeBook,tableZ,zoomView} from '../src/editor/bound/framing'
+import {alignCamera,fitBook,gripProjection,orientBook,panUnit,placeBook,tableZ,zoomView} from '../src/editor/bound/framing'
 
 const cases:Partial<BookConfig>[]=[
   {},{width:250,height:120,pageCount:40},
@@ -172,11 +172,56 @@ describe('default camera and toolbar clearance',()=>{
       const initial=locate()
       const u=blocks[0].uv[2*col]
       m.grab(dir,grip)
-      const path=grabPath(c,m,u,project,gripWidth(view.width))
+      const predict=gripProjection(view,rotation,true,{zoom:1,panX:0,panY:0})
+      const path=grabPath(c,m,u,predict,gripWidth(view.width))
       for(const x of [.15,.27,.36,.49,.62,.74,.86]){
         const dx=-dir*2*Math.abs(initial)*x
         m.scrub(path(dx),dir)
         expect(Math.abs(locate()-initial-dx),[view.width,col,c.thickness,dir,row,x].join('/')).toBeLessThan(3)
+      }
+    }
+  })
+
+  it('tracks a trimmed sheet across a rolling spine at 3× magnification',()=>{
+    const view=views[0],camera=new PerspectiveCamera(),pivot=new Object3D()
+    const blocks=blockRows.map(n=>makeBlock(n))
+    const lens={zoom:3,panX:1.2,panY:-.5}
+    alignCamera(camera,view.width,view.height,lens.zoom)
+    for(const config of [cases[3],cases[4],cases[5]])for(const dir of [1,-1]){
+      const c={...defaults,...config,pageCorner:1,pageCurl:1}
+      orientBook(pivot.rotation,c,1)
+      const rotation=new Matrix4().makeRotationFromEuler(pivot.rotation)
+      const predict=gripProjection(view,rotation,true,lens)
+      const start=c.pageCount===2?+(dir<0):10
+      const motion=new LeafMotion(c.pageCount,start,180)
+      const row=8,material=row/6-1,grip=material*(1-2*c.pageInset/c.height)
+      expect(motion.grab(dir,grip)).toBe(true)
+      const col=COLUMNS-20,back=dir<0
+      // Compare with the actual constrained triangle vertex transformed by
+      // Three and a fresh fit of all surfaces, including the turning leaf.
+      function screenX(fraction:number){
+        motion.scrub(back?1-fraction:fraction,dir)
+        const section=bindingSection(c,1,motion.split)
+        const spans=motion.spans(c.pageCoupling)
+        expect(spans).toHaveLength(3)
+        const surfaces=spans.map((span,i)=>{
+          blocks[i].update(section,span)
+          return blocks[i].position
+        })
+        placeBook(pivot,fitBook(section,view,rotation,true,surfaces),lens)
+        pivot.updateMatrixWorld()
+        const i=3*((row+(back?blockRows[1]:0))*COLUMNS+col)
+        return new Vector3().fromArray(surfaces[1],i).applyMatrix4(pivot.matrixWorld).project(camera).x*view.width/2
+      }
+      const initial=screenX(.000001),end=screenX(.999999)
+      expect(Math.abs(end-initial)).toBeGreaterThan(150)
+      motion.scrub(+back,0)
+      const path=grabPath(c,motion,blocks[1].uv[2*col],predict,gripWidth(view.width),{row:material,back})
+      for(const fraction of [.16,.25,.35,.38,.45,.5,.63,.74,.84]){
+        const dx=(end-initial)*fraction
+        const p=path(dx)
+        const error=screenX(back?1-p:p)-initial-dx
+        expect(Math.abs(error),[c.pageCount,c.thickness,dir,fraction].join('/')).toBeLessThan(2)
       }
     }
   })

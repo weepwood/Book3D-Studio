@@ -4,7 +4,7 @@ import {READ_ANGLE} from '../../core/binding'
 import {grabPath,gripWidth} from '../../core/bound/grab'
 import type {LeafMotion} from '../../core/bound/motion'
 import {smooth,type Span} from '../../core/bound/section'
-import {panUnit,zoomView} from './framing'
+import {panUnit,zoomView,type gripProjection} from './framing'
 import type {Kit,Store} from './runtime'
 
 type Pose={x:number,y:number,panX:number,panY:number,zoom:number}
@@ -12,7 +12,7 @@ export type Host=Window & {
   studioTransform:()=>{view:string,orbit:boolean,pose:Pose}
 }
 type Events={onTurn:(index:number)=>void,onRead:(read:boolean)=>void}
-type Hit={side:number,grip:number,u:number,contact?:{row:number,back:boolean}}
+type Hit={side:number,grip:number,u:number,moving?:boolean,contact?:{row:number,back:boolean}}
 type Point={x:number,y:number}
 type Press={
   start:Point,last:Point,time:number,id:number
@@ -25,9 +25,10 @@ type Press={
   paused:boolean
 }
 export function installInput(host:Host,kit:Kit,store:Store,book:T.Group,motion:LeafMotion,
-  config:()=>BookConfig,reduced:MediaQueryList,events:Events,request:(geometry?:boolean)=>void){
+  config:()=>BookConfig,reduced:MediaQueryList,events:Events,
+  projectGrip:()=>ReturnType<typeof gripProjection>,request:(geometry?:boolean)=>void){
   host.document.body.tabIndex=0
-  const {camera}=store,ray=new kit.Raycaster(),mouse=new kit.Vector2(),vector=new kit.Vector3()
+  const {camera}=store,ray=new kit.Raycaster(),mouse=new kit.Vector2()
   const pointers=new Map<number,Point>()
   const pose=host.studioTransform().pose
   const orbit=()=>host.studioTransform().orbit
@@ -54,8 +55,10 @@ export function installInput(host:Host,kit:Kit,store:Store,book:T.Group,motion:L
     const u=hit.uv&&face!==2?(face?1-hit.uv.x:hit.uv.x):1
     const grip=Math.min(1,Math.max(-1,20*local.y/config().height))
     const row=hit.uv&&face!==2?2*hit.uv.y-1:grip
-    const contact=span.drag?{row,back:face===2?span.progress>.5:face===1}:undefined
-    return {side:span.progress>.5?-1:1,grip,u,contact}
+    // Grip sets the twist relative to the board. The material coordinate
+    // belongs to the narrower trimmed paper and must track its actual UV.
+    const contact={row,back:face===2?span.progress>.5:face===1}
+    return {side:span.progress>.5?-1:1,grip,u,moving:!!span.drag,contact}
   }
   function clearHover(){
     if(hover)host.cancelAnimationFrame(hover)
@@ -148,14 +151,12 @@ export function installInput(host:Host,kit:Kit,store:Store,book:T.Group,motion:L
     const hit:Hit|undefined=mode==='pan'||mode==='rotate'?{side:0,u:0,grip:0}:hitTest(point)
     if(!hit)return
     const unit=mode==='pan'?panUnit(host.innerHeight,pick(point)?.point.z):0
-    const paused=mode==='read'&&!!hit.contact&&motion.pause()
+    const paused=mode==='read'&&!!hit.moving&&motion.pause()
     press={id:e.pointerId,start:point,last:point,hit,time:e.timeStamp,mode,moved:false,initial:motion.opening,unit,paused}
     host.document.body.style.cursor='grabbing'
     if(mode==='read')motion.hint(hit.side,hit.grip,0)
     if(paused||motion.busy)request()
   }
-  const project=(x:number,y:number,z:number)=>
-    vector.set(x,y,z).applyMatrix4(book.matrixWorld).project(camera).x*host.innerWidth/2
   function move(e:PointerEvent){
     ignore(e)
     const point={x:e.clientX,y:e.clientY}
@@ -184,7 +185,7 @@ export function installInput(host:Host,kit:Kit,store:Store,book:T.Group,motion:L
     if(p.mode==='read'){
       if(!p.path){
         if(Math.abs(dx)<4||!motion.grab(p.hit.side,p.hit.grip))return
-        p.path=grabPath(config(),motion,p.hit.u,project,gripWidth(host.innerWidth),p.hit.contact)
+        p.path=grabPath(config(),motion,p.hit.u,projectGrip(),gripWidth(host.innerWidth),p.hit.contact)
       }
       const progress=p.path(dx)
       const last=motion.turn!

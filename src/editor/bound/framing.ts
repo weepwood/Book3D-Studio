@@ -68,6 +68,20 @@ export function measureViewport(host:Window){
 }
 type Viewport=ReturnType<typeof measureViewport>
 
+// The balance of the spine changes as a leaf crosses, especially on a
+// thick book. Predict the same framing at each grip sample without
+// mutating the live camera or building a second set of meshes.
+export function gripProjection(view:Viewport,rotation:T.Matrix4,reading:boolean,pose:Lens){
+  const lens=distance*view.height/worldHeight
+  const r=rotation.elements
+  return (x:number,y:number,z:number,b:Section)=>{
+    const fit=fitBook(b,view,rotation,reading)
+    const horizontal=r[0]*x+r[4]*y+r[8]*z
+    const depth=r[2]*x+r[6]*y+r[10]*z
+    return lens*(pose.panX+pose.zoom*(fit.x+fit.scale*horizontal))/(distance-fit.scale*depth)
+  }
+}
+
 // Above both arguments, tangent to max at the ends of the blend. When
 // two bounds exchange roles (e.g. the front board crosses the spine)
 // framing can start moving early without ever clipping the book.

@@ -1,6 +1,6 @@
 import {installReceiver} from './receiver'
 import {installInput,type Host} from './input'
-import {alignCamera,fitBook,measureViewport,orientBook,placeBook,tableZ,zoomView} from './framing'
+import {alignCamera,fitBook,gripProjection,measureViewport,orientBook,placeBook,tableZ,zoomView} from './framing'
 import type * as T from 'three'
 import type {BookConfig} from '../../core/schema'
 import {bindingSection,smooth} from '../../core/bound/section'
@@ -67,7 +67,12 @@ export class StudioDriver{
     this.observer.observe(canvas)
     this.host.document.addEventListener('visibilitychange',this.visibility)
     this.reduced.addEventListener('change',this.motionPreference)
-    this.input=installInput(this.host,this.kit,store,this.book,this.motion,()=>this.c,this.reduced,this.events,(geometry=true)=>{
+    const projectGrip=()=>{
+      const {view,orbit,pose}=this.host.studioTransform()
+      const rotation=this.pivot.matrix.clone().makeRotationFromEuler(this.pivot.rotation)
+      return gripProjection(this.viewport,rotation,!views[view]&&!orbit,pose)
+    }
+    this.input=installInput(this.host,this.kit,store,this.book,this.motion,()=>this.c,this.reduced,this.events,projectGrip,(geometry=true)=>{
       if(geometry)this.dirty=true
       this.request()
     })

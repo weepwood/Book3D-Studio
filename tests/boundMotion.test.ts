@@ -242,4 +242,28 @@ describe('embedded reading motion',()=>{
       m.release(true,.85,true)
     }
   })
+  it('bounds the projection work at re-grab and only looks up the path during a drag',()=>{
+    for(const dir of [-1,1]){
+      const m=new LeafMotion(12,3,180)
+      m.grab(dir,.7)
+      m.scrub(.37,0)
+      let count=0
+      const path=grabPath(defaults,m,.82,(x,_y,z)=>{
+        count++
+        return x*70+z*55
+      },180,{row:-.65,back:dir>0})
+      const samples=count
+      expect(samples).toBeGreaterThan(41)
+      expect(samples).toBeLessThanOrEqual(161)
+      expect(path(0)).toBeCloseTo(.37,10)
+      // Moving and reversing by one pixel must keep the curve continuous.
+      const points=Array.from({length:4001},(_,i)=>path(i-2000))
+      expect([points[0],points.at(-1)]).toEqual([1,0])
+      const steps=points.slice(1).map((p,i)=>points[i]-p)
+      expect(Math.min(...steps)).toBeGreaterThanOrEqual(0)
+      expect(Math.max(...steps)).toBeLessThanOrEqual(1/(.26*180)+1e-10)
+      expect(path(0)).toBeCloseTo(.37,10)
+      expect(count).toBe(samples)
+    }
+  })
 })
