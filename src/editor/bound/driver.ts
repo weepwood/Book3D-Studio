@@ -169,6 +169,10 @@ export class StudioDriver{
   private frame=(time:number)=>{
     this.animation=0
     if(this.stopped||!this.store||this.lost||this.host.document.hidden)return
+    if(this.ready&&!this.afterDraw.size&&this.motion.travelling&&this.resolution.defer(time)){
+      this.request()
+      return
+    }
     try{this.draw(time,this.store)}
     catch(error){
       this.ready=false
@@ -255,7 +259,9 @@ export class StudioDriver{
       plane.position.set(px,py,tableZ+(low-.38)/n[10])
     }
     this.resolution.apply(gl,time,dt,this.motion.travelling)
+    const start=this.ready?0:this.host.performance.now()
     gl.render(scene,camera)
+    if(!this.ready)this.resolution.firstDraw(this.host.performance.now()-start)
     this.progress.current=this.motion.opening
     if(this.visibleIndex!==this.motion.settled){
       this.visibleIndex=this.motion.settled
