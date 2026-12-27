@@ -1,9 +1,10 @@
 import {test,expect,type Page} from '@playwright/test'
 import type {StudioDriver} from '../src/editor/bound/driver'
+import {choose} from './select-helper'
 
 type Studio=Window & {
   studioDriver:StudioDriver
-  studioRemember:()=>{zoom:number}
+  studioRemember:()=>{zoom:number,view:string}
   studioCapture:(scale:number,transparent:boolean,edge?:number)=>Promise<Blob>
 }
 async function start(page:Page,config:Record<string,unknown>={}){
@@ -27,6 +28,60 @@ async function start(page:Page,config:Record<string,unknown>={}){
   const xy=(u:number,v:number)=>[bounds.x+bounds.width*u,bounds.y+bounds.height*v] as const
   return {read,stable,count,body,errors,xy,iframe}
 }
+
+test('透明 PNG 中的方背、打开后的书沟和手持翻页保持连续',async({page})=>{
+  const {read,stable,body,errors,xy}=await start(page,{
+    pageCount:40,pageIndex:10,thickness:60,autoThickness:false,spineStyle:'square',pageCurl:1,pageCorner:1
+  })
+  const view=page.getByRole('combobox',{name:'视口方向'})
+  const select=async(direction:string)=>{
+    await choose(view,direction)
+    await expect.poll(()=>body.evaluate(()=>(window as Studio).studioRemember().view)).toBe(direction)
+  }
+  const inspect=async()=>{
+    const result=await body.evaluate(async()=>{
+      const png=await (window as Studio).studioCapture(1,true,1024)
+      const image=await createImageBitmap(png)
+      const canvas=document.createElement('canvas')
+      const w=canvas.width=image.width,h=canvas.height=image.height
+      const ctx=canvas.getContext('2d')!
+      ctx.drawImage(image,0,0)
+      image.close()
+      const data=ctx.getImageData(0,0,w,h).data
+      const alpha=(x:number,y:number)=>data[(y*w+x)*4+3]
+      // On the central rows the silhouette must be solid, even as
+      // the moving sheet reveals the opposite page. Exclude the
+      // two antialiased outermost pixels from each end of the run.
+      let holes=0,minWidth=w
+      for(let y=Math.round(.36*h);y<.64*h;y++){
+        let l=0,r=w-1
+        while(l<w&&alpha(l,y)<250)l++
+        while(r>l&&alpha(r,y)<250)r--
+        minWidth=Math.min(minWidth,r-l+1)
+        for(let x=l+2;x<=r-2;x++)if(alpha(x,y)<240)holes++
+      }
+      return {holes,minWidth,corner:alpha(0,0)}
+    })
+    expect(result.corner).toBe(0)
+    expect(result.minWidth).toBeGreaterThan(80)
+    expect(result.holes).toBe(0)
+  }
+  await select('spine')
+  await stable(10)
+  await inspect()
+  await select('perspective')
+  await page.getByRole('button',{name:'打开书籍'}).click()
+  await expect.poll(async()=>(await read()).opening,{timeout:18000}).toBe(1)
+  await stable(10)
+  await inspect()
+  await page.mouse.move(...xy(.77,.69))
+  await page.mouse.down()
+  await page.mouse.move(...xy(.5,.57),{steps:6})
+  await expect.poll(read).toMatchObject({held:true})
+  await inspect()
+  await page.mouse.up()
+  expect(errors).toEqual([])
+})
 
 test('连续慢帧只降低运动中的缓冲分辨率，导出和落页后恢复原始像素',async({page})=>{
   await page.addInitScript(()=>{
