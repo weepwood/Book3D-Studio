@@ -10,6 +10,7 @@ on:
       - 'src/core/stackGeometry.ts'
       - 'src/core/readingCamera.ts'
       - 'src/core/book.ts'
+      - 'src/core/coverArt.ts'
       - 'src/core/runtime.ts'
       - 'src/core/textureWarm.ts'
       - '.github/workflows/visual-parity.yml'

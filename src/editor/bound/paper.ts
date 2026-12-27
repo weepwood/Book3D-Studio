@@ -1,4 +1,4 @@
-import {DynamicDrawUsage} from 'three'
+import {DynamicDrawUsage} from 'three/src/constants.js'
 import {makeBlock} from '../../core/bound/block'
 import type {Section,Span} from '../../core/bound/section'
 import type {Kit} from './runtime'

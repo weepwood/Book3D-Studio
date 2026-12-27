@@ -1,7 +1,11 @@
 import {test,expect} from '@playwright/test'
 
+const legacyScript=/\/(?:src\/core\/runtime\.ts|assets\/(?:runtime|three-core|three-renderer)-[^/]+\.js)(?:\?.*)?$/
+
 test('原版书本在 Studio 内独立运行并同步页码',async({page})=>{
   const errors:string[]=[]
+  const legacy:string[]=[]
+  page.on('request',request=>{if(legacyScript.test(request.url()))legacy.push(request.url())})
   page.on('pageerror',e=>errors.push(e.message))
   page.on('response',response=>{if(response.status()>=400)errors.push(response.url())})
   await page.goto('/')
@@ -17,6 +21,20 @@ test('原版书本在 Studio 内独立运行并同步页码',async({page})=>{
   await expect(page.locator('.page-counter')).toHaveText('4–5 / 12')
   await page.locator('.viewport-bottom button').first().click()
   await expect(page.locator('.page-counter')).toHaveCount(0)
+  expect(legacy).toEqual([])
+  expect(errors).toEqual([])
+})
+
+test('旧版渲染器单独加载，分包不可用时能重新加载',async({page})=>{
+  const errors:string[]=[]
+  page.on('pageerror',error=>errors.push(error.message))
+  await page.route(legacyScript,route=>route.abort())
+  await page.goto('/?legacy')
+  await expect(page.getByRole('alert')).toContainText('旧版阅读器加载失败')
+  await page.unroute(legacyScript)
+  await page.getByRole('button',{name:'重新加载'}).click()
+  await expect(page.locator('.canvas-host canvas').first()).toBeVisible({timeout:25000})
+  await expect(page.locator('iframe')).toHaveCount(0)
   expect(errors).toEqual([])
 })
 

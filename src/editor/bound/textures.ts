@@ -1,4 +1,5 @@
-import {RepeatWrapping,type CanvasTexture} from 'three'
+import type {CanvasTexture} from 'three'
+import {RepeatWrapping} from 'three/src/constants.js'
 import type {BookConfig} from '../../core/schema'
 import type {Span} from '../../core/bound/section'
 import {grainSize,paperGrainPattern} from '../../core/pageArt'

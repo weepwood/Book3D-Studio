@@ -1,6 +1,6 @@
 import type * as T from 'three'
 import type {BookConfig} from '../../core/schema'
-import {READ_ANGLE} from '../../core/pages'
+import {READ_ANGLE} from '../../core/binding'
 import {grabPath,gripWidth} from '../../core/bound/grab'
 import type {LeafMotion} from '../../core/bound/motion'
 import {smooth,type Span} from '../../core/bound/section'

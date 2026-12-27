@@ -1,5 +1,5 @@
 import type * as T from 'three'
-import {DynamicDrawUsage} from 'three'
+import {DynamicDrawUsage} from 'three/src/constants.js'
 import {makeJacket} from '../../core/bound/jacket'
 import type {Section} from '../../core/bound/section'
 import type {BookConfig} from '../../core/schema'

@@ -9,12 +9,10 @@ import {createChunkGeometry} from './stackGeometry'
 import {PRESS_SCENE} from './referenceScene'
 import {applyPaperShading} from './paperShading'
 import {paperEdgeTexture} from './paperEdge'
-export {READ_ANGLE} from './binding'
+export {READ_ANGLE,leafCount,nextLeaf} from './binding'
 export const clamp01=(n:number)=>Math.min(1,Math.max(0,n))
-export const leafCount=(c:Pick<BookConfig,'pageCount'|'pageImages'>)=>Math.ceil(Math.max(2,c.pageCount,c.pageImages.length)/2)
 export function pageFaces(index:number,count:number){return {left:index>0?index*2-1:-1,right:index<count?index*2:-1}}
 export function turnFaces(index:number,direction:1|-1){const leaf=direction===1?index:index-1;return {front:leaf*2,back:leaf*2+1}}
-export function nextLeaf(index:number,delta:number,count:number){return Math.max(0,Math.min(count,Math.round(index+delta)))}
 export function easeTurn(t:number){t=clamp01(t);return t*t*(3-2*t)}
 // Integrate the tangent of an inextensible curved sheet. At both endpoints the
 // sheet is flat; in flight its leading edge curves and catches the light.

@@ -1,4 +1,4 @@
-import {coverType,drawOrnament} from './coverLayout'
+import {coverSurface,paintCoverImage,type CoverFace} from './coverArt'
 import {applyFinish,stockMap} from './coverFinish'
 import * as T from 'three'
 import type { BookConfig } from './schema'
@@ -23,41 +23,21 @@ const texture = (canvas: HTMLCanvasElement) => {
   t.colorSpace = T.SRGBColorSpace; t.anisotropy = 8
   return t
 }
-function canvas(w:number,h:number) {
-  const el=document.createElement('canvas'); el.width=w;el.height=h
-  const ctx=el.getContext('2d'); if(!ctx) throw new Error('Canvas unavailable')
-  return {el,ctx}
-}
-export function cover(c:BookConfig,face:'cover'|'back'|'spine'='cover',plate:boolean|'foil'=false,onError?:()=>void) {
-  const width=face==='spine'?Math.max(64,Math.round(1024*c.thickness/c.height)):1024
-  const {el,ctx}=canvas(width,face==='spine'?1024:Math.round(1024*c.height/c.width))
-  ctx.fillStyle=plate?'#00ff00':c.coverColor;ctx.fillRect(0,0,el.width,el.height)
-  // The embedded shader reads foil coverage from red. Legacy reads the
-  // green and blue channels as roughness and metalness, respectively.
-  const pigment=plate==='foil'?'#ff80ff':plate?'#0080ff':c.inkColor
-  if(face==='cover'){
-    const {width:w,height:h}=el
-    const family=(size:number)=>'bold '+size+'px Georgia, serif'
-    let measured=0
-    const type=coverType(c.title,w,h,c.ornament,(size,line)=>{
-      if(measured!==size){ctx.font=family(size);measured=size}
-      return ctx.measureText(line).width
-    })
-    const inset=42*type.unit
-    ctx.strokeStyle=pigment;ctx.lineWidth=2;ctx.strokeRect(inset,inset,w-2*inset,h-2*inset)
-    ctx.fillStyle=pigment;ctx.textAlign='center';ctx.textBaseline='middle'
-    ctx.font=(21*type.unit)+'px sans-serif';ctx.fillText(c.subtitle,w/2,h*.17,type.width)
-    ctx.font=family(type.font)
-    type.lines.forEach((text,i)=>ctx.fillText(text,w/2,type.first+i*type.step,type.width))
-    if(c.ornament && !c.coverImage)drawOrnament(ctx,w,h)
-    ctx.font=(20*type.unit)+'px sans-serif';ctx.fillText(c.author,w/2,h*.84,type.width)
-  }else{ctx.fillStyle=pigment;ctx.textAlign='center';ctx.textBaseline='middle';if(face==='spine'){ctx.translate(el.width/2,el.height/2);ctx.rotate(-Math.PI/2);ctx.font='bold '+Math.min(56,el.width*.62)+'px Georgia';ctx.fillText(c.spineText||c.title,0,0,el.height*.85);ctx.setTransform(1,0,0,1,0,0)}else{ctx.font='38px Georgia';ctx.fillText(c.backText,el.width/2,el.height*.5,el.width*.86)}}
+export function cover(c:BookConfig,face:CoverFace='cover',plate:boolean|'foil'=false,onError?:()=>void){
+  const el=coverSurface(c,face,plate)
   const map=texture(el)
   if(plate){map.colorSpace=T.NoColorSpace;return map}
-  const image=c[face+'Image' as 'coverImage'|'backImage'|'spineImage']
-  const zoom=c[face+'Zoom' as 'coverZoom'|'backZoom'|'spineZoom'],x=c[face+'X' as 'coverX'|'backX'|'spineX'],y=c[face+'Y' as 'coverY'|'backY'|'spineY']
+  const image=c[`${face}Image`]
   if(image){
-    const img=new Image();if(onError)img.onerror=onError;img.onload=()=>{if(map.userData.disposed)return;const ratio=Math.max(el.width/img.width,el.height/img.height)*zoom;const w=img.width*ratio,h=img.height*ratio;ctx.drawImage(img,(el.width-w)*(1+x)/2,(el.height-h)*(1+y)/2,w,h);map.needsUpdate=true;map.userData.invalidate?.()};img.src=image
+    const img=new Image()
+    if(onError)img.onerror=onError
+    img.onload=()=>{
+      if(map.userData.disposed)return
+      paintCoverImage(el,c,face,img)
+      map.needsUpdate=true
+      map.userData.invalidate?.()
+    }
+    img.src=image
   }
   return map
 }

@@ -1,10 +1,9 @@
 import {StudioDriver} from './bound/driver'
 import type {Kit} from './bound/runtime'
-import {stackScale} from '../core/binding'
+import {READ_ANGLE,stackScale} from '../core/binding'
 import {useEffect,useImperativeHandle,useRef,useState,type Ref} from 'react'
 import type {BookConfig} from '../core/schema'
-import {READ_ANGLE} from '../core/pages'
-import {cover} from '../core/book'
+import {coverSurface,paintCoverImage} from '../core/coverArt'
 
 export type ReaderControls={
   capture:(scale:number,transparent:boolean,edge?:number)=>Promise<Blob>
@@ -42,24 +41,17 @@ async function atlas(config:BookConfig){
   mask.fillStyle='#00ff00'
   mask.fillRect(0,0,1800,1500)
   for(const face of ['back','spine','cover'] as const){
-    const src=config[face==='cover'?'coverImage':face==='back'?'backImage':'spineImage']
-    let done!:()=>void
-    let failed!:()=>void
-    const loaded=new Promise<void>((resolve,reject)=>{
-      done=resolve
-      failed=()=>reject(new Error('封面贴图加载失败'))
-    })
-    const texture=cover(config,face,false,failed)
-    texture.userData.invalidate=done
-    if(src)try{await loaded}catch(error){texture.dispose();throw error}
-    const rect:[number,number,number,number]=[face==='back'?0:face==='spine'?830:970,300,face==='spine'?140:830,1200]
-    ctx.drawImage(texture.image,...rect)
-    texture.dispose()
-    if(!src){
-      const lettering=cover(config,face,'foil')
-      mask.drawImage(lettering.image,...rect)
-      lettering.dispose()
+    const src=config[`${face}Image`]
+    const surface=coverSurface(config,face)
+    if(src){
+      const image=new Image()
+      image.src=src
+      try{await image.decode()}catch{throw Error('封面贴图加载失败')}
+      paintCoverImage(surface,config,face,image)
     }
+    const rect:[number,number,number,number]=[face==='back'?0:face==='spine'?830:970,300,face==='spine'?140:830,1200]
+    ctx.drawImage(surface,...rect)
+    if(!src)mask.drawImage(coverSurface(config,face,'foil'),...rect)
   }
   return {diffuse:canvas,foil:plate}
 }

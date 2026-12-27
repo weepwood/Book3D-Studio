@@ -2,7 +2,7 @@ import {OriginalBook} from './editor/OriginalBook'
 import {APP_VERSION} from './version'
 import React, {useEffect,useLayoutEffect,useRef,useState} from 'react'
 import {createRoot} from 'react-dom/client'
-import {BookRuntime} from './core/runtime'
+import type {BookRuntime} from './core/runtime'
 import {parseConfig,presets,ranges,type BookConfig} from './core/schema'
 import './style.css'
 import './studio.css'
@@ -22,7 +22,7 @@ async function validateProjectImages(config:BookConfig){
 
 const navIcons={模型:BoxIcon,材质:Palette,内页:BookOpen,场景:Sun,交互:MousePointer2,素材:Images,项目:FolderOpen}
 import {useWorkspace} from './editor/useWorkspace'
-import {READ_ANGLE,leafCount,nextLeaf} from './core/pages'
+import {READ_ANGLE,leafCount,nextLeaf} from './core/binding'
 import {dragAxis,projectedDrag} from './core/pagePhysics'
 import {resetSettings,applyMaterialPreset,commitNumber,type SettingGroup} from './editor/settings'
 
@@ -33,9 +33,9 @@ function Range({label,value,min,max,step=1,unit='',onChange}:{label:string,value
  const commit=()=>{if(cancelled.current){cancelled.current=false;setDraft(String(value));return}const n=Number(draft)===value&&draft.trim()?value:commitNumber(draft,value,min,max,step);setDraft(String(n));if(n!==value)onChange(n)}
  return <div className="range"><div className="range-head"><label>{label}</label><div className="number-field"><input aria-label={label+' 数值'} type="number" min={min} max={max} step={step} value={draft} onChange={e=>setDraft(e.target.value)} onBlur={commit} onKeyDown={e=>{if(e.key==='Enter')e.currentTarget.blur();if(e.key==='Escape'){e.preventDefault();cancelled.current=true;e.currentTarget.blur()}}}/><small>{unit}</small></div></div><input aria-label={label} type="range" min={min} max={max} step={step} value={value} onChange={e=>onChange(+e.target.value)}/></div>
 }
-function App(){
+function App({Legacy}:{Legacy?:typeof BookRuntime}){
   const ws=useWorkspace(),{config,setConfig}=ws
-  const [original]=useState(!new URLSearchParams(location.search).has('legacy'))
+  const original=!Legacy
   const native=useRef<import('./editor/OriginalBook').ReaderControls>(null)
   const [poseRevision,resetPose]=useState(0)
   const [exporting,setExporting]=useState(false)
@@ -74,10 +74,10 @@ function App(){
   useLayoutEffect(()=>{
     if(original){runtime.current?.dispose();runtime.current=null;runtimeProject.current=null;return}
     if(!ws.ready||!host.current)return
-    if(!runtime.current){try{runtime.current=new BookRuntime(host.current,config,setVisibleIndex,status=>{if(status==='lost'){pageDrag.current=null;press.current=null;setError('图形上下文暂时丢失，作品数据未受影响。可以重试预览。')}else retryPreview()});runtimeProject.current=ws.w.active;setError('')}catch{setError('当前浏览器无法初始化 WebGL。请检查硬件加速设置。')}}
+    if(!runtime.current){try{runtime.current=new Legacy(host.current,config,setVisibleIndex,status=>{if(status==='lost'){pageDrag.current=null;press.current=null;setError('图形上下文暂时丢失，作品数据未受影响。可以重试预览。')}else retryPreview()});runtimeProject.current=ws.w.active;setError('')}catch{setError('当前浏览器无法初始化 WebGL。请检查硬件加速设置。')}}
     else if(runtimeProject.current!==ws.w.active){pageDrag.current=null;press.current=null;runtime.current.switchProject(config);runtimeProject.current=ws.w.active;setView('perspective');setOrbitReading(false)}
     else runtime.current.update(config)
-  },[original,ws.ready,ws.w.active,config,runtimeRevision])
+  },[Legacy,original,ws.ready,ws.w.active,config,runtimeRevision])
   useEffect(()=>()=>{runtime.current?.dispose();runtime.current=null;runtimeProject.current=null},[])
   useEffect(()=>{const handler=(e:KeyboardEvent)=>{if(!ws.ready||e.defaultPrevented||e.isComposing||assetDialog.current?.open)return;if(e.target instanceof HTMLElement&&(e.target.matches('input,textarea,select,[role=combobox],[role=option],[role=listbox]')||e.target.isContentEditable))return;if(reading&&!e.ctrlKey&&!e.metaKey&&(e.key==='ArrowLeft'||e.key==='ArrowRight')){e.preventDefault();turn(e.key==='ArrowRight'?1:-1);return}if((e.ctrlKey||e.metaKey)&&['z','y'].includes(e.key.toLowerCase())){e.preventDefault();if(e.shiftKey||e.key.toLowerCase()==='y')ws.redo();else ws.undo()}};window.addEventListener('keydown',handler);return()=>window.removeEventListener('keydown',handler)},[ws.undo,ws.redo,ws.ready,reading,config.pageIndex])
   useEffect(()=>{if(!reading){pageDrag.current=null;press.current=null;if(original&&orbitReading)setView(readingDirection.current);setOrbitReading(false)}},[reading])
@@ -137,4 +137,11 @@ function App(){
     <dialog ref={assetDialog} className="asset-dialog" aria-label="素材预览" onClose={()=>setAssetPreview(null)} onClick={e=>{if(e.target===e.currentTarget)e.currentTarget.close()}}>{assetPreview&&<><div className="asset-dialog-head"><strong>{assetPreview.name}</strong><button aria-label="关闭素材预览" onClick={()=>assetDialog.current?.close()}>×</button></div><img src={assetPreview.data} alt={assetPreview.name}/><div className="asset-dialog-actions"><button onClick={()=>assetDialog.current?.close()}>关闭</button><button className="primary" onClick={()=>{change(imageKey,assetPreview.data);assetDialog.current?.close()}}>应用至当前表面</button></div></>}</dialog><input ref={batchAssetInput} hidden multiple type="file" aria-label="批量素材文件" accept="image/png,image/jpeg,image/webp" onChange={e=>{void uploadAssets(Array.from(e.target.files??[]));e.target.value=''}}/>{!ws.ready&&<div className="loading-workspace" role="status">正在读取本地项目…</div>}<input ref={pageInput} aria-label="批量内页文件" hidden multiple type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{void uploadPages(Array.from(e.target.files??[]));e.target.value=''}}/><input ref={imageInput} hidden type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{void upload(e.target.files?.[0]);e.target.value=''}}/><input ref={projectInput} hidden type="file" accept=".json,application/json" onChange={e=>{void importProject(e.target.files?.[0]);e.target.value=''}}/>
   </div>
 }
-createRoot(document.getElementById('root')!).render(<App/>)
+const root=createRoot(document.getElementById('root')!)
+if(new URLSearchParams(location.search).has('legacy')){
+  root.render(<div className="original-status" role="status">正在加载旧版阅读器…</div>)
+  import('./core/runtime').then(
+    ({BookRuntime})=>root.render(<App Legacy={BookRuntime}/>),
+    ()=>root.render(<div className="original-status" role="alert">旧版阅读器加载失败<button onClick={()=>location.reload()}>重新加载</button></div>)
+  )
+}else root.render(<App/>)

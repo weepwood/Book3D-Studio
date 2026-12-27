@@ -1,6 +1,8 @@
 import type {BookConfig} from './schema'
 
 export const READ_ANGLE=175
+export const leafCount=(c:Pick<BookConfig,'pageCount'|'pageImages'>)=>Math.ceil(Math.max(2,c.pageCount,c.pageImages.length)/2)
+export function nextLeaf(index:number,delta:number,count:number){return Math.max(0,Math.min(count,Math.round(index+delta)))}
 
 // Two printed faces per leaf, plus one physical endpaper at either end.
 // Studio's short-book stock and binding allowance are preview dimensions in mm.
