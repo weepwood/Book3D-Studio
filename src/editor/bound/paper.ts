@@ -2,6 +2,7 @@ import {DynamicDrawUsage} from 'three'
 import {makeBlock} from '../../core/bound/block'
 import type {Section,Span} from '../../core/bound/section'
 import type {Kit} from './runtime'
+import {writeNormals} from './normals'
 import type {PageCache} from './textures'
 
 export function paperMesh(kit:Kit,rows:number){
@@ -11,7 +12,9 @@ export function paperMesh(kit:Kit,rows:number){
   const uv=new kit.BufferAttribute(data.uv,2)
   const color=new kit.BufferAttribute(data.color,3)
   geometry.setAttribute('position',pos)
-  geometry.setAttribute('normal',new kit.BufferAttribute(new kit.Float32Array(data.position.length),3).setUsage(DynamicDrawUsage))
+  const normals=new kit.Float32Array(data.position.length)
+  const normal=new kit.BufferAttribute(normals,3).setUsage(DynamicDrawUsage)
+  geometry.setAttribute('normal',normal)
   geometry.setAttribute('uv',uv)
   geometry.setAttribute('color',color)
   geometry.setIndex(new kit.BufferAttribute(data.index,1).setUsage(DynamicDrawUsage))
@@ -29,7 +32,8 @@ export function paperMesh(kit:Kit,rows:number){
     geometry.index!.needsUpdate=true
     pos.needsUpdate=true
     if(layoutChanged)uv.needsUpdate=color.needsUpdate=true
-    geometry.computeVertexNormals()
+    writeNormals(data.position,data.index,normals)
+    normal.needsUpdate=true
     geometry.computeBoundingSphere()
     mats[0].map=cache.face(span.lo*2-2)
     mats[1].map=cache.face(span.hi*2-3)

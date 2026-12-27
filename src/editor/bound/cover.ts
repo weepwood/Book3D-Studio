@@ -4,6 +4,7 @@ import {makeJacket} from '../../core/bound/jacket'
 import type {Section} from '../../core/bound/section'
 import type {BookConfig} from '../../core/schema'
 import type {Kit} from './runtime'
+import {writeNormals} from './normals'
 
 type Source=T.Mesh<T.BufferGeometry,T.ShaderMaterial>
 
@@ -28,7 +29,9 @@ export function createCover(kit:Kit,model:T.Object3D){
   const uv=new kit.BufferAttribute(data.uv,2)
   geo.setIndex(new kit.BufferAttribute(data.index,1))
   geo.setAttribute('position',position)
-  geo.setAttribute('normal',new kit.BufferAttribute(new kit.Float32Array(data.position.length),3).setUsage(DynamicDrawUsage))
+  const normals=new kit.Float32Array(data.position.length)
+  const normal=new kit.BufferAttribute(normals,3).setUsage(DynamicDrawUsage)
+  geo.setAttribute('normal',normal)
   geo.setAttribute('uv',uv)
   geo.addGroup(0,data.clothSize,0)
   geo.addGroup(data.clothSize,data.index.length-data.clothSize,1)
@@ -45,7 +48,8 @@ export function createCover(kit:Kit,model:T.Object3D){
       layout=c
       uv.needsUpdate=true
     }
-    geo.computeVertexNormals()
+    writeNormals(data.position,data.index,normals)
+    normal.needsUpdate=true
     geo.computeBoundingSphere()
     lining.color.set(c.paperColor)
     const u=material.uniforms
