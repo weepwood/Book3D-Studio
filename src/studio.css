@@ -34,6 +34,11 @@
 .viewport-bottom button:not(.book-toggle) {border-color: transparent; background: transparent}
 .viewport-bottom .page-counter {font-size: 13px; font-weight: 500; color: #253e34}
 .viewport .hint {background: #fffefbd9; color: #46554d}
+.touch-hint {display: none}
+@media (pointer:coarse) {
+  .mouse-hint {display: none}
+  .touch-hint {display: inline}
+}
 @media (hover:hover) and (pointer:fine) {
   .app .actions .primary:hover, .viewport .book-toggle:hover {background: #16382c}
   .viewport-bottom button:not(.book-toggle):enabled:hover, .viewport-top .view-actions button:hover {background: #e5eee7}

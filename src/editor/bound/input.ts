@@ -4,12 +4,12 @@ import {READ_ANGLE} from '../../core/pages'
 import {grabPath} from '../../core/bound/grab'
 import type {LeafMotion} from '../../core/bound/motion'
 import {smooth,type Span} from '../../core/bound/section'
+import {panUnit,zoomView} from './framing'
 import type {Kit,Store} from './runtime'
 
 type Pose={x:number,y:number,panX:number,panY:number,zoom:number}
 export type Host=Window & {
   studioTransform:()=>{view:string,orbit:boolean,pose:Pose}
-  studioZoom:(factor:number)=>void
 }
 type Events={onTurn:(index:number)=>void,onRead:(read:boolean)=>void}
 type Hit={side:number,grip:number,u:number}
@@ -21,6 +21,7 @@ type Press={
   path?:(dx:number)=>number
   moved:boolean
   initial:number
+  unit:number
 }
 export function installInput(host:Host,kit:Kit,store:Store,book:T.Group,motion:LeafMotion,
   config:()=>BookConfig,reduced:MediaQueryList,events:Events,request:(geometry?:boolean)=>void){
@@ -32,18 +33,16 @@ export function installInput(host:Host,kit:Kit,store:Store,book:T.Group,motion:L
   const reading=()=>config().opening>=READ_ANGLE
   const distance=(a:Point,b:Point)=>Math.hypot(a.x-b.x,a.y-b.y)
   const midpoint=(a:Point,b:Point)=>({x:(a.x+b.x)/2,y:(a.y+b.y)/2})
-  const pan=(a:Point,b:Point)=>{
-    const unit=28.5/Math.max(1,host.innerHeight)
-    pose.panX+=(b.x-a.x)*unit
-    pose.panY-=(b.y-a.y)*unit
-  }
-  let press:Press|undefined,pinch:{length:number,center:Point}|undefined
+  let press:Press|undefined,pinch:{length:number,center:Point,unit:number}|undefined
   let hover=0,hoverPoint:Point|undefined
-  function hitTest(p:Point):Hit|undefined{
+  function pick(p:Point,paperOnly=false){
     mouse.set(p.x/host.innerWidth*2-1,1-p.y/host.innerHeight*2)
     ray.setFromCamera(mouse,camera)
-    const meshes=book.children.filter(node=>node.visible&&(node.userData.span||!reading()))
-    const hit=ray.intersectObjects(meshes,true)[0]
+    const meshes=book.children.filter(node=>node.visible&&(node.userData.span||!paperOnly))
+    return ray.intersectObjects(meshes,true)[0]
+  }
+  function hitTest(p:Point):Hit|undefined{
+    const hit=pick(p,reading())
     if(!hit)return
     const span=hit.object.userData.span as Span|undefined
     if(!span)return {side:0,grip:0,u:1}
@@ -82,7 +81,12 @@ export function installInput(host:Host,kit:Kit,store:Store,book:T.Group,motion:L
   const ignore=(e:Event)=>{e.stopImmediatePropagation();if(e.cancelable)e.preventDefault()}
   const wheel=(e:WheelEvent)=>{
     ignore(e)
-    host.studioZoom(Math.exp(-e.deltaY*.001*(e.deltaMode===1?16:1)))
+    const point={x:e.clientX,y:e.clientY}
+    const z=pick(point)?.point.z
+    const pixels=e.deltaMode===1?16:e.deltaMode===2?host.innerHeight:1
+    zoomView(pose,Math.exp(-e.deltaY*.001*pixels),host,z===undefined?undefined:
+      {before:point,after:point,unit:panUnit(host.innerHeight,z)})
+    request(false)
   }
   function finish(cancel:boolean,time:number,superseded=false){
     const p=press
@@ -124,7 +128,8 @@ export function installInput(host:Host,kit:Kit,store:Store,book:T.Group,motion:L
       finish(true,e.timeStamp)
       clearHover()
       const [a,b]=[...pointers.values()]
-      pinch={center:midpoint(a,b),length:Math.max(1,distance(a,b))}
+      const center=midpoint(a,b)
+      pinch={center,length:Math.max(1,distance(a,b)),unit:panUnit(host.innerHeight,pick(center)?.point.z)}
       return
     }
     if(pointers.size!==1||press)return
@@ -133,7 +138,8 @@ export function installInput(host:Host,kit:Kit,store:Store,book:T.Group,motion:L
     if(mode==='cover'&&c.interaction!=='click')return
     const hit=mode==='pan'||mode==='rotate'?{side:0,u:0,grip:0}:hitTest(point)
     if(!hit)return
-    press={id:e.pointerId,start:point,last:point,hit,time:e.timeStamp,mode,moved:false,initial:motion.opening}
+    const unit=mode==='pan'?panUnit(host.innerHeight,pick(point)?.point.z):0
+    press={id:e.pointerId,start:point,last:point,hit,time:e.timeStamp,mode,moved:false,initial:motion.opening,unit}
     host.document.body.style.cursor='grabbing'
     if(mode==='read')motion.hint(hit.side,hit.grip,0)
     if(motion.busy)request()
@@ -147,9 +153,10 @@ export function installInput(host:Host,kit:Kit,store:Store,book:T.Group,motion:L
     if(pinch&&pointers.size===2){
       const [a,b]=[...pointers.values()]
       const center=midpoint(a,b),length=Math.max(1,distance(a,b))
-      pan(pinch.center,center)
-      host.studioZoom(length/pinch.length)
-      pinch={center,length}
+      zoomView(pose,length/pinch.length,host,{before:pinch.center,after:center,unit:pinch.unit})
+      request(false)
+      pinch.center=center
+      pinch.length=length
       return
     }
     const p=press
@@ -175,7 +182,7 @@ export function installInput(host:Host,kit:Kit,store:Store,book:T.Group,motion:L
       motion.scrub(progress,Math.max(-4,Math.min(4,last.velocity*.35+speed*.65)))
     }else if(p.mode==='cover'){
       motion.moveCover(p.initial-dx/Math.max(110,host.innerWidth*.45))
-    }else if(p.mode==='pan')pan(p.last,point)
+    }else if(p.mode==='pan')zoomView(pose,1,host,{before:p.last,after:point,unit:p.unit})
     else{
       pose.x+=(point.y-p.last.y)*.008
       pose.y+=(point.x-p.last.x)*.008

@@ -116,7 +116,11 @@ function App(){
             download('book.png',png)
           }catch(e){setNotice(String(e))}finally{setExporting(false)}
         }}><Download size={15} aria-hidden/>{exporting?'导出中…':'保存 PNG'}</button></div>
-        <span className="hint">{original?(reading&&!orbitReading?'拖动纸页翻页 · ← / → · 滚轮缩放':(orbitReading||config.interaction==='orbit'?'拖动旋转':config.interaction==='hover'?'指针倾斜':'点击封面打开')+' · 滚轮缩放 · 右键平移'):reading?(orbitReading?'拖动旋转 · 滚轮缩放 · 右键平移':'拖动纸页翻页 · 滚轮缩放 · 右键或中键平移 · ← / →'):'左键旋转 · 滚轮缩放 · 右键平移 · 点击开合'}</span>
+        <span className="hint">{original?<><span className="mouse-hint">
+          {reading&&!orbitReading?'拖动纸页翻页 · ← / → · 滚轮缩放':(orbitReading||config.interaction==='orbit'?'拖动旋转':config.interaction==='hover'?'指针倾斜':'点击封面打开')+' · 滚轮缩放 · 右键平移'}
+        </span><span className="touch-hint">
+          {reading&&!orbitReading?'单指翻页':orbitReading||config.interaction==='orbit'?'单指旋转':config.interaction==='hover'?'用下方按钮打开':'轻触封面打开'} · 双指缩放或平移
+        </span></>:reading?(orbitReading?'拖动旋转 · 滚轮缩放 · 右键平移':'拖动纸页翻页 · 滚轮缩放 · 右键或中键平移 · ← / →'):'左键旋转 · 滚轮缩放 · 右键平移 · 点击开合'}</span>
       </section>
       {!preview&&<aside className="right"><div className="resize-handle right-handle" onPointerDown={e=>resizePanel(e,'right')}/><div className="panel-title"><div className="panel-heading"><span>INSPECTOR</span><strong>{tab}</strong></div>{(['模型','材质','内页','场景','交互'].includes(tab))&&<button aria-label="重置当前面板" onClick={()=>resetGroup(...(tab==='模型'?['geometry','pose']:tab==='材质'?['material',face]:tab==='内页'?['reading']:tab==='场景'?['scene']:['interaction']) as SettingGroup[])}>重置本栏</button>}</div>
         {tab==='模型'&&<>{group('书籍规格','geometry')}{range('width','宽度',' mm',.1)}{range('height','高度',' mm',.1)}<label className="export-check"><input type="checkbox" checked={config.autoThickness} onChange={e=>change('autoThickness',e.target.checked)}/>按页数自动计算厚度</label>

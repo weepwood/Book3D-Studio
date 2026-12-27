@@ -1,6 +1,6 @@
 import {installReceiver} from './receiver'
 import {installInput,type Host} from './input'
-import {alignCamera,fitBook,measureViewport,placeBook,tableZ} from './framing'
+import {alignCamera,fitBook,measureViewport,placeBook,tableZ,zoomView} from './framing'
 import type * as T from 'three'
 import type {BookConfig} from '../../core/schema'
 import {bindingSection,smooth} from '../../core/bound/section'
@@ -97,6 +97,10 @@ export class StudioDriver{
     this.sync(this.c)
   }
   loaded(){this.complete=true;this.request()}
+  zoom(factor:number){
+    zoomView(this.host.studioTransform().pose,factor,this.host)
+    this.request()
+  }
   cancel(){this.input?.cancel()}
   sync(c:BookConfig){
     if(c.opening!==this.c.opening)this.resize()

@@ -6,7 +6,7 @@ import {LeafMotion} from '../src/core/bound/motion'
 import {bindingSection,smooth} from '../src/core/bound/section'
 import {blockRows,blockSlot,makeBlock} from '../src/core/bound/block'
 import {makeJacket} from '../src/core/bound/jacket'
-import {alignCamera,fitBook,placeBook,tableZ} from '../src/editor/bound/framing'
+import {alignCamera,fitBook,panUnit,placeBook,tableZ,zoomView} from '../src/editor/bound/framing'
 
 const cases:Partial<BookConfig>[]=[
   {},{width:250,height:120,pageCount:40},
@@ -22,6 +22,36 @@ const views=[[894,766],[490,766],[390,690],[320,580],[970,425],[1440,860],[590,8
 })
 const divisions=import.meta.env.MODE==='sweep'?40:4
 describe('default camera and toolbar clearance',()=>{
+  it('keeps the picked point under a pinch across depth, pan, zoom and both lens limits',()=>{
+    const screen={innerWidth:1360,innerHeight:850},camera=new PerspectiveCamera(),pivot=new Object3D()
+    const fit={scale:1.6,x:1.4,y:-2.5}
+    pivot.rotation.set(-.47,.67,.1)
+    for(const z of [-6,3,9]){
+      const pose={zoom:1.2,panX:-.7,panY:1.8}
+      function project(){
+        alignCamera(camera,screen.innerWidth,screen.innerHeight,pose.zoom)
+        placeBook(pivot,fit,pose)
+        pivot.updateMatrixWorld()
+        const point=new Vector3(-2,2,z).applyMatrix4(pivot.matrixWorld)
+        const unit=panUnit(screen.innerHeight,point.z)
+        point.project(camera)
+        return {unit,x:(1+point.x)*screen.innerWidth/2,y:(1-point.y)*screen.innerHeight/2}
+      }
+      for(const [factor,zoom,dx,dy] of [[1.5,1.8,0,0],[5,4,11,-28],[1,4,-21,6],[.01,.4,3,-3]]){
+        const before=project(),after={x:before.x+dx,y:before.y+dy}
+        zoomView(pose,factor,screen,{before,after,unit:before.unit})
+        const actual=project()
+        expect(pose.zoom).toBeCloseTo(zoom,10)
+        expect(actual.x).toBeCloseTo(after.x,9)
+        expect(actual.y).toBeCloseTo(after.y,9)
+      }
+      const center=pivot.position.clone()
+      zoomView(pose,2,screen)
+      project()
+      expect(pivot.position.distanceTo(center)).toBeLessThan(1e-9)
+    }
+  })
+
   it('tracks the spine smoothly as the front cover passes it on a wide book',()=>{
     const c={...defaults,width:250,height:120,thickness:8,pageCount:40,pageCorner:1,pageCurl:1}
     const viewport={width:900,height:760,side:423,above:320,below:278}

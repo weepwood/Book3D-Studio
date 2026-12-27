@@ -4,7 +4,29 @@ import {boardPoint,smooth,type Section} from '../../core/bound/section'
 const distance=150,worldHeight=28.5
 export const tableZ=-36
 
-export function placeBook(pivot:T.Object3D,fit:{scale:number,x:number,y:number},pose:{zoom:number,panX:number,panY:number}){
+// The nearer surface of a thick book needs less translation per CSS pixel.
+export function panUnit(height:number,z=tableZ){
+  return worldHeight/Math.max(1,height)*(distance+tableZ-z)/distance
+}
+
+type ScreenPoint={x:number,y:number}
+type Lens={zoom:number,panX:number,panY:number}
+export function zoomView(pose:Lens,factor:number,screen:{innerWidth:number,innerHeight:number},
+   anchor?:{before:ScreenPoint,after:ScreenPoint,unit:number}){
+  // Without an explicit anchor, leave the object under the optical axis
+  // in place. Use the effective lens ratio even at either zoom limit.
+  const zoom=Math.max(.4,Math.min(4,pose.zoom*factor)),ratio=zoom/pose.zoom
+  pose.zoom=zoom
+  pose.panX*=ratio
+  pose.panY*=ratio
+  if(!anchor)return
+  const {before,after,unit}=anchor
+  const dx=before.x-screen.innerWidth/2,dy=before.y-screen.innerHeight/2
+  pose.panX+=(after.x-before.x+dx*(1-ratio))*unit
+  pose.panY-=(after.y-before.y+dy*(1-ratio))*unit
+}
+
+export function placeBook(pivot:T.Object3D,fit:{scale:number,x:number,y:number},pose:Lens){
   // Optical zoom does not change thickness, depth precision, shadow-map
   // coverage or clipping. Keep pan measured in screen-space units.
   pivot.scale.setScalar(fit.scale)

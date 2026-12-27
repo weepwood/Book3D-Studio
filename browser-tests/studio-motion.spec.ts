@@ -4,7 +4,7 @@ import {choose} from './select-helper'
 
 type Studio=Window & {
   studioDriver:StudioDriver
-  studioRemember:()=>{zoom:number,view:string}
+  studioRemember:()=>{zoom:number,view:string,panX:number,panY:number}
   studioCapture:(scale:number,transparent:boolean,edge?:number)=>Promise<Blob>
 }
 async function start(page:Page,config:Record<string,unknown>={}){
@@ -287,6 +287,36 @@ test('减少动态效果即时落页，上下文恢复后可以继续阅读',asy
   expect(errors).toEqual([])
 })
 
+test('滚轮追踪纸面，工具栏缩放保留视心，重置恢复构图',async({page})=>{
+  const {body,stable,xy,errors}=await start(page,{opening:180,pageHover:0})
+  const view=()=>body.evaluate(()=>(window as Studio).studioRemember())
+  await stable(0)
+  await page.mouse.move(...xy(.71,.55))
+  await page.mouse.wheel(0,-620)
+  await expect.poll(async()=>(await view()).zoom).toBeGreaterThan(1.5)
+  await stable(0)
+  const startZoom=await view()
+  expect(startZoom.panX).toBeLessThan(-1)
+  expect(startZoom.panY).toBeGreaterThan(.1)
+  await page.mouse.wheel(0,620)
+  await expect.poll(async()=>(await view()).zoom).toBeCloseTo(1,3)
+  await stable(0)
+  const restored=await view()
+  expect(Math.hypot(restored.panX,restored.panY)).toBeLessThan(.05)
+  await page.mouse.wheel(0,-2600)
+  await expect.poll(async()=>(await view()).zoom).toBe(4)
+  const close=await view()
+  await page.getByRole('button',{name:'缩小视图'}).click()
+  const far=await view()
+  expect(far.zoom).toBeCloseTo(4/1.2)
+  expect(far.panX/far.zoom).toBeCloseTo(close.panX/close.zoom,5)
+  expect(far.panY/far.zoom).toBeCloseTo(close.panY/close.zoom,5)
+  await page.getByRole('button',{name:'重置视角'}).click()
+  await expect.poll(view).toMatchObject({panX:0,panY:0,zoom:1})
+  await stable(0)
+  expect(errors).toEqual([])
+})
+
 test('窄屏单指滑动和双指缩放互不触发额外翻页',async({page,context})=>{
   await page.setViewportSize({width:390,height:844})
   const {read,stable,xy,body,errors}=await start(page,{opening:180})
@@ -303,9 +333,10 @@ test('窄屏单指滑动和双指缩放互不触发额外翻页',async({page,con
   await stable(1)
   await touch('touchStart',.23);await touch('touchMove',.56);await touch('touchCancel')
   await stable(1)
-  await touch('touchStart',.28,.72);await touch('touchMove',.19,.81)
+  await touch('touchStart',.55,.82);await touch('touchMove',.45,.92)
   await touch('touchEnd')
-  await expect.poll(()=>body.evaluate(()=>(window as Studio).studioRemember().zoom)).toBeGreaterThan(1.2)
+  await expect.poll(()=>body.evaluate(()=>(window as Studio).studioRemember().zoom)).toBeGreaterThan(1.6)
+  expect(await body.evaluate(()=>(window as Studio).studioRemember().panX)).toBeLessThan(-.5)
   expect(await read()).toMatchObject({target:1,settled:1,held:false})
   expect(errors).toEqual([])
 })

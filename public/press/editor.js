@@ -45,10 +45,7 @@ if (studioEmbedded) {
     pose.revision=revision
     invalidate()
   }
-  window.studioZoom=factor=>{
-    pose.zoom=clamp(pose.zoom*factor,.4,4)
-    invalidate()
-  }
+  window.studioZoom=factor=>window.studioDriver?.zoom(factor)
   window.studioConfigure=c=>{
     if(config?.interaction==='hover' && (c.interaction!=='hover'||c.opening>=175)){
       pose.x=pose.y=0
