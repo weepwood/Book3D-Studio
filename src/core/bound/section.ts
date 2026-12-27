@@ -15,6 +15,11 @@ export type Span={
   grip:number
   lift:number
 }
+// Lift the angle slightly to separate an idle corner from the stack.
+// Only actual turning progress should drive the lag in the free sheet.
+const liftOffset=.022
+export const liftedProgress=(p:number,lift:number)=>clamp01(p+lift*liftOffset)
+
 export type Dimensions=Pick<BookConfig,'width'|'height'|'thickness'|'boardThickness'|'pageCount'|'pageInset'|'pageCurl'|'pageCorner'|'coverFlex'>
 
 export function bindingSection(c:Dimensions,opening:number,split:number){
@@ -102,7 +107,7 @@ export function traceSheet(b:Section,span:Span,boundary:number,row:number,out:Fl
   const v={x:0,z:0},body=b.length-arc
   const mass=(span.hi-span.lo)*b.sheet
   const ease=1/(1+2.6*mass/b.length+.26*Math.max(0,span.hi-span.lo-1))
-  const swing=Math.sin(Math.PI*p)*b.aperture/Math.PI
+  const swing=Math.sin(Math.PI*clamp01(p-span.lift*liftOffset))*b.aperture/Math.PI
   // Limit the tip deflection on approach to the receiving stack. This
   // keeps the shorter side of a loaded packet from folding through itself.
   const lag=span.drag*ease*b.curl*swing/(1+Math.max(0,angle*span.drag)**2)

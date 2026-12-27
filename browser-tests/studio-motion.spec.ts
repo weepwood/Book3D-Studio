@@ -257,6 +257,36 @@ test('抓住正在翻动的纸页时，较新的导航命令优先于松手回�
   expect(errors).toEqual([])
 })
 
+test('按住翘起的页角和短拖后停住时保持形状，取消后收回纸角',async({page})=>{
+  const {stable,read,errors,xy,count}=await start(page,{opening:180,pageIndex:2,pageHover:1,pageCorner:1})
+  await stable(2)
+  const rest=await read()
+  const mouse=page.mouse
+  await mouse.move(...xy(.80,.69))
+  await expect.poll(async()=>{
+    const s=await read()
+    return s.idle&&s.triangles>rest.triangles
+  },{timeout:18000}).toBe(true)
+  const raised=await read()
+  await mouse.down()
+  await page.waitForTimeout(350)
+  expect(await read()).toMatchObject({idle:true,frame:raised.frame,triangles:raised.triangles})
+  await mouse.move(...xy(.78,.69))
+  await expect.poll(read,{timeout:18000}).toMatchObject({idle:true,held:true,settled:2})
+  const paused=await read()
+  expect(paused.progress).toBeGreaterThan(0)
+  await page.waitForTimeout(350)
+  expect(await read()).toMatchObject({idle:true,frame:paused.frame,progress:paused.progress})
+  await mouse.move(...xy(.80,.69))
+  await expect.poll(read,{timeout:18000}).toMatchObject({idle:true,progress:0,triangles:raised.triangles})
+  await page.keyboard.press('Escape')
+  await mouse.up()
+  await stable(2)
+  expect((await read()).triangles).toBe(rest.triangles)
+  await expect(count).toHaveText('4–5 / 12')
+  expect(errors).toEqual([])
+})
+
 test('抓住书角、拖回、失焦取消与落页使用同一页码',async({page})=>{
   const {read,stable,count,xy,body,errors}=await start(page,{opening:180})
   const mouse=page.mouse

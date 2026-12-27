@@ -151,6 +151,27 @@ describe('embedded reading motion',()=>{
     settle(m)
     expect(m.settled).toBe(15)
   })
+  it('does not strand a raised corner on release, cancellation or a tap',()=>{
+    for(const choice of ['release','cancel','tap','leave']){
+      const m=new LeafMotion(12,3,180)
+      m.hint(1,-.8,.18)
+      m.tick(.1,.85)
+      m.holdCorner(1,-.79)
+      expect(m.busy).toBe(false)
+      if(choice==='tap'||choice==='leave'){
+        m.hint(0,0,0)
+        if(choice==='tap')m.sync(12,4,180,.85)
+      }else{
+        m.grab(1,-.79)
+        m.scrub(.67,0)
+        m.release(choice==='cancel',.85)
+      }
+      expect(m.busy).toBe(true)
+      settle(m)
+      expect(m.settled).toBe(choice==='tap'||choice==='release'?4:3)
+      expect(m.spans(0)).toHaveLength(2)
+    }
+  })
   it('releases hover at either boundary and keeps both endpapers',()=>{
     for(const i of [0,1,2]){
       const m=new LeafMotion(3,i,180)

@@ -112,10 +112,13 @@ export function installInput(host:Host,kit:Kit,store:Store,book:T.Group,motion:L
       }else if(p.paused){
         motion.resume()
         request()
-      }else if(!cancel&&!p.moved){
-        const index=motion.target+p.hit.side
-        if(index<0||index>motion.leaves-2)events.onRead(false)
-        else events.onTurn(index)
+      }else{
+        clearHover()
+        if(!cancel&&!p.moved){
+          const index=motion.target+p.hit.side
+          if(index<0||index>motion.leaves-2)events.onRead(false)
+          else events.onTurn(index)
+        }
       }
     }else if(p.mode==='cover'){
       if(!cancel&&(!p.moved||motion.opening>.44))events.onRead(true)
@@ -154,7 +157,7 @@ export function installInput(host:Host,kit:Kit,store:Store,book:T.Group,motion:L
     const paused=mode==='read'&&!!hit.moving&&motion.pause()
     press={id:e.pointerId,start:point,last:point,hit,time:e.timeStamp,mode,moved:false,initial:motion.opening,unit,paused}
     host.document.body.style.cursor='grabbing'
-    if(mode==='read')motion.hint(hit.side,hit.grip,0)
+    if(mode==='read')motion.holdCorner(hit.side,hit.grip)
     if(paused||motion.busy)request()
   }
   function move(e:PointerEvent){

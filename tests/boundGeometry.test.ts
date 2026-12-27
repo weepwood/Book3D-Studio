@@ -202,6 +202,41 @@ describe('embedded binding solids',()=>{
     }
     inspect(c,new LeafMotion(40,15,.054))
   },20000)
+  it('holds the lifted sheet and restores its complete mesh on a round trip',()=>{
+    for(const dir of [1,-1])for(const hand of [1,-1]){
+      const c={...defaults,width:90,height:120,thickness:80,pageCount:40,pageCorner:1,pageCurl:1}
+      const motion=new LeafMotion(c.pageCount,10,180)
+      const paper=makeBlock(blockRows[1])
+      const shape=()=>{
+        const spans=motion.spans(0)
+        expect(spans).toHaveLength(3)
+        paper.update(bindingSection(c,1,motion.split),spans[1])
+        return paper.position.slice()
+      }
+      motion.hint(dir,hand,.18)
+      motion.tick(.06,.85)
+      const lifted=shape()
+      motion.holdCorner(dir,hand*.96)
+      expect(motion.busy).toBe(false)
+      motion.tick(.6,.85)
+      expect(shape()).toEqual(lifted)
+      expect(motion.grab(dir,hand*.96)).toBe(true)
+      const start=+(dir<0)
+      const path=[start,start+dir*.16,start+dir*.6,start+dir*.16,start]
+      const shapes=path.map(t=>{
+        motion.scrub(t,0)
+        motion.tick(.8,.85)
+        expect(motion.busy).toBe(false)
+        return shape()
+      })
+      expect(shapes[0]).toEqual(lifted)
+      expect(shapes[1]).not.toEqual(lifted)
+      expect(shapes[3]).toEqual(shapes[1])
+      expect(shapes[4]).toEqual(lifted)
+      expect(motion.release(true,.85,true)).toBe(10)
+      expect(motion.spans(0)).toHaveLength(2)
+    }
+  })
   it('lowers the opposite corner before taking the requested sheet',()=>{
     const c={...defaults,width:90,height:120,thickness:80,pageInset:1,pageCurl:1,pageCorner:1}
     for(const side of [1,-1]){
@@ -349,11 +384,11 @@ if(import.meta.env.MODE==='stress'){
         m.hint(dir,grip,.18)
         m.tick(.4,duration)
         verify(m)
-        m.hint(dir,grip,0)
+        m.holdCorner(dir,grip)
         expect(m.grab(dir,grip)).toBe(true)
         const scrub=(p:number)=>m.scrub(dir===1?p:1-p,4*dir)
         const advance=(dt:number,slow=false)=>{m.stepFrame(dt,duration,slow);verify(m)}
-        for(const p of [.00001,.04,.32,.72,.91]){
+        for(const p of [.00001,.04,.16,.28,.32,.72,.91,.24,0,.91]){
           scrub(p)
           advance(1/120)
         }

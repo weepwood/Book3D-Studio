@@ -1,5 +1,5 @@
 import type {LeafMotion} from './motion'
-import {bindingSection,COLUMNS,clamp01,traceSheet,type Dimensions,type Section} from './section'
+import {bindingSection,COLUMNS,clamp01,liftedProgress,traceSheet,type Dimensions,type Section} from './section'
 
 // Keep a usable swipe near the sewn edge where the projected path is tiny.
 // The screen-space bound is independent of which part of the sheet was hit.
@@ -31,7 +31,8 @@ export function grabPath(c:Dimensions,motion:LeafMotion,materialU:number,
   const span={lo:turn.lo+1,hi:turn.hi+1,progress:0,lift:0,grip:turn.grip,drag:turn.drag}
   const sample=(progress:number)=>{
     const b=bindingSection(c,1,span.lo+(span.hi-span.lo)*progress)
-    span.progress=progress
+    span.lift=motion.turnLift(progress)
+    span.progress=liftedProgress(progress,span.lift)
     traceSheet(b,span,back?span.hi:span.lo,row,trace)
     let j=3
     while(j<trace.length-3&&trace[j+2]<u)j+=3

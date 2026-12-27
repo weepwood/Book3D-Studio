@@ -1,4 +1,4 @@
-import {clamp01, smooth, type Span} from './section'
+import {clamp01, liftedProgress, smooth, type Span} from './section'
 import {boundLeaves,READ_ANGLE} from '../binding'
 
 type Travel={start:number,end:number,elapsed:number,seconds:number,speed:number}
@@ -67,6 +67,7 @@ export class LeafMotion {
   private aim(end:number,duration:number){
     const t=this.turn!
     t.held=false
+    this.hoverGoal=0
     const time=duration*Math.max(.2,Math.sqrt(Math.abs(end-t.p)))
     t.travel=travel(t.p,end,time,t.velocity)
   }
@@ -120,6 +121,20 @@ export class LeafMotion {
       this.hoverGoal=side*amount
     }else this.hoverGoal=0
   }
+  // Holding an already lifted corner should not let it settle under
+  // the pointer. A tap, cancel or release resumes automatic movement.
+  holdCorner(side:number,grip:number){
+    if(this.turn||this.opening!==1||this.lid)return
+    this.nextGrip=grip
+    this.hoverGoal=this.hover*side>0?this.hover:0
+  }
+  // Fade the preload with distance, so stopping the pointer also stops
+  // the shape, and dragging back can recover the lifted starting pose.
+  turnLift(progress:number){
+    if(!this.hover||!this.turn)return 0
+    const distance=this.turn.drag===1?progress:1-progress
+    return this.hover*(1-smooth(distance/.32))
+  }
   // Pressing the moving sheet freezes its exact curve and queued target.
   // Only a real drag replaces that curve with a manually scrubbed one.
   pause(){
@@ -135,6 +150,7 @@ export class LeafMotion {
     if(!this.turn){
       const other=this.settled+direction
       if(other<0||other>this.leaves-2)return false
+      if(this.hover*direction>0)grip=this.grip
       const p=+(direction<0)
       this.turn={lo:Math.min(this.settled,other),hi:Math.max(this.settled,other),p,velocity:0,grip,drag:direction,held:true}
     }else{
@@ -143,7 +159,7 @@ export class LeafMotion {
     }
     if(this.lowering||this.turn.drag*this.hover<0)this.hover=0
     this.lowering=undefined
-    this.hoverGoal=0
+    this.hoverGoal=this.hover
     this.fast=false
     return true
   }
@@ -158,6 +174,7 @@ export class LeafMotion {
       const end=cancel?+(this.settled===t.hi):+(t.p+Math.max(-.24,Math.min(.24,t.velocity*.105))>=.5)
       this.target=end?t.hi:t.lo
       if(reduced){
+        this.hover=this.hoverGoal=0
         this.settled=this.target
         this.turn=undefined
       }else this.aim(end,duration*.8)
@@ -232,7 +249,7 @@ export class LeafMotion {
     const list:Span[]=[]
     function append(lo:number,hi:number,progress:number,drag=0,grip=0,lift=0){
       if(hi<=lo)return
-      progress=clamp01(progress+lift*.022)
+      progress=liftedProgress(progress,lift)
       // Adjacent sheets at either stop form one volume. Do not leave two
       // coincident internal faces on the first/last frame of a turn.
       const prev=list.at(-1)
@@ -246,7 +263,7 @@ export class LeafMotion {
     if(!this.opening)append(0,n,0)
     else if(t&&!this.lowering){
       append(0,t.lo+1,1)
-      append(t.lo+1,t.hi+1,t.p,t.drag,t.grip,this.hover*(t.drag===1?1-t.p:t.p))
+      append(t.lo+1,t.hi+1,t.p,t.drag,t.grip,this.turnLift(t.p))
       append(t.hi+1,n,0)
     }else if(this.hover){
       const i=this.hover>0?k:k-1
