@@ -1,4 +1,8 @@
-import {arcLength,COLUMNS,traceSheet,smooth,type Span,type Section} from './section'
+import {arcLength,COLUMNS,layerDepth,traceSheet,smooth,type Span,type Section} from './section'
+
+// A resting stack is an extrusion. Only the moving packet twists.
+export const blockRows=[2,13,2] as const
+export const blockSlot=(i:number,count:number)=>count===2&&i===1?2:i
 
 // The top and bottom of a stack are different offsets of one spine. The
 // perimeter reuses their exact positions, with its own UVs and hard normals.
@@ -30,6 +34,39 @@ export function makeBlock(rows:number,arrays:Pick<typeof globalThis,'Float32Arra
   }
   const index=new arrays.Uint16Array(indices)
   const sample=new Float64Array(COLUMNS*3)
+  const reference=new Float32Array(rows>2?3*faceSize:0)
+  const heights=new Float64Array(rows)
+
+  // Two alternating length constraints. Twisting the leading corner moves
+  // rows apart in XZ, so shorten their projected Y spacing. Then project
+  // each row back onto its unstretched material length, keeping the root.
+  function constrain(base:number,height:number){
+    reference.set(position.subarray(base,base+3*faceSize))
+    const spacing2=(height/(rows-1))**2
+    const stride=3*COLUMNS
+    for(let pass=0;pass<2;pass++){
+      for(let j=0;j<stride;j+=3){
+        for(let r=1;r<rows;r++){
+          const i=base+j+r*stride
+          const dx=position[i]-position[i-stride],dz=position[i+2]-position[i-stride+2]
+          heights[r]=heights[r-1]+Math.sqrt(Math.max(0,spacing2-dx*dx-dz*dz))
+        }
+        for(let r=0;r<rows;r++){
+          position[base+j+r*stride+1]=heights[r]-heights[rows-1]*.5
+        }
+      }
+      for(let r=0;r<rows;r++){
+        for(let j=3;j<stride;j+=3){
+          const k=j+r*stride,i=base+k
+          const dy=position[i+1]-position[i-2]
+          const dx=reference[k]-reference[k-3],dz=reference[k+2]-reference[k-1]
+          const projected=Math.sqrt(Math.max(0,1-dy*dy/(dx*dx+dz*dz)))
+          position[i]=position[i-3]+dx*projected
+          position[i+2]=position[i-1]+dz*projected
+        }
+      }
+    }
+  }
   const update=(b:Section,span:Span)=>{
     for(let face=0;face<2;face++){
       const level=face?span.hi:span.lo
@@ -51,13 +88,14 @@ export function makeBlock(rows:number,arrays:Pick<typeof globalThis,'Float32Arra
           color[p+2]=1-occlusion*.46
         }
       }
+      if(rows>2&&span.grip&&(span.drag||span.lift))constrain(3*face*faceSize,b.pageHeight)
     }
     // Join both contours by *bend fraction* in the hinge, then by
     // distance along the unbound page. Simply joining corresponding UV
     // indices folds the head/tail back over themselves on thick bindings.
     const angle=b.aperture*span.progress-b.back
-    const a=arcLength(b,angle,b.stock-span.lo*b.sheet)
-    const d=arcLength(b,angle,b.stock-span.hi*b.sheet)
+    const a=arcLength(b,angle,layerDepth(b,span,span.lo))
+    const d=arcLength(b,angle,layerDepth(b,span,span.hi))
     const station=(s:number,arc:number)=>s<arc?s/arc:1+(s-arc)/(b.length-arc)
     const zip=(base:number,reverse:boolean,at:number)=>{
       const start=reverse?COLUMNS-1:0,dir=reverse?-1:1
@@ -82,7 +120,7 @@ export function makeBlock(rows:number,arrays:Pick<typeof globalThis,'Float32Arra
         for(let face=0;face<2;face++,dst++){
           const j=(face*faceSize+src)*3,i=dst*3
           position[i]=position[j];position[i+1]=position[j+1];position[i+2]=position[j+2]
-          uv[dst*2]=(face?span.hi:span.lo)*b.sheet/.065
+          uv[dst*2]=(face?span.hi:span.lo)*b.sheet/.8
           uv[dst*2+1]=n/(strip.length-1)*6
           const shade=side===3?.64:.93
           color[i]=color[i+1]=color[i+2]=shade

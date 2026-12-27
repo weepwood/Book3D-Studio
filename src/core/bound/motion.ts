@@ -35,6 +35,7 @@ export class LeafMotion {
   turn?:Turn
   private hover=0
   private hoverGoal=0
+  private lowering?:{lift:number,elapsed:number}
   private grip=-.65
   private nextGrip=-.65
   private fast=false
@@ -53,6 +54,12 @@ export class LeafMotion {
     const lo=Math.min(this.target,this.settled),hi=Math.max(this.target,this.settled)
     const p=+(this.settled===hi)
     this.turn={lo,hi,p,velocity:0,grip,drag:p?-1:1,held:false,travel:travel(p,1-p,duration)}
+    // A lifted corner belongs to exactly one physical sheet. Lower it
+    // before a jump or an opposite turn instead of applying its signed
+    // displacement to the other stack.
+    if(this.hover&&(this.hover*this.turn.drag<0||hi-lo>1)){
+      this.lowering={lift:this.hover,elapsed:0}
+    }
     this.hoverGoal=0
   }
   private aim(end:number,duration:number){
@@ -68,6 +75,8 @@ export class LeafMotion {
       this.leaves=leaves
       this.settled=this.target=index
       this.turn=undefined
+      this.lowering=undefined
+      this.fast=false
       this.hover=this.hoverGoal=0
       if(reduce){this.lid=undefined;this.opening=amount;return}
     }
@@ -85,6 +94,7 @@ export class LeafMotion {
       }
       this.target=index
       this.hover=this.hoverGoal=0
+      this.lowering=undefined
       return
     }
     if(index===this.target)return
@@ -107,7 +117,7 @@ export class LeafMotion {
   hint(side:number,grip:number,amount:number){
     if(this.turn||this.opening!==1||this.lid)return
     if(side && (side>0?this.settled<this.leaves-2:this.settled>0)){
-      this.grip=grip
+      if(!this.hover||side*this.hover>0)this.grip=grip
       this.nextGrip=grip
       this.hoverGoal=side*amount
     }else this.hoverGoal=0
@@ -123,6 +133,8 @@ export class LeafMotion {
       this.turn.held=true
       this.turn.travel=undefined
     }
+    if(this.lowering||this.turn.drag*this.hover<0)this.hover=0
+    this.lowering=undefined
     this.hoverGoal=0
     this.fast=false
     return true
@@ -152,6 +164,14 @@ export class LeafMotion {
       if(t.elapsed>=t.seconds){this.opening=t.end;this.lid=undefined}
     }
     const t=this.turn
+    if(this.lowering){
+      const duration=.065
+      this.lowering.elapsed+=dt
+      this.hover=this.lowering.lift*(1-smooth(this.lowering.elapsed/duration))
+      if(this.lowering.elapsed<duration)return
+      dt=this.lowering.elapsed-duration
+      this.lowering=undefined
+    }
     if(t?.travel&&!t.held){
       const curve=t.travel
       curve.elapsed+=dt
@@ -170,6 +190,7 @@ export class LeafMotion {
     if(this.hover!==this.hoverGoal){
       this.hover+=(this.hoverGoal-this.hover)*(1-Math.exp(-dt*24))
       if(Math.abs(this.hover-this.hoverGoal)<.0005)this.hover=this.hoverGoal
+      if(this.hover*this.hoverGoal>0)this.grip=this.nextGrip
     }
   }
   spans(coupling:number):Span[]{
@@ -188,7 +209,7 @@ export class LeafMotion {
     const n=this.leaves,k=this.settled+1
     const t=this.turn
     if(!this.opening)append(0,n,0)
-    else if(t){
+    else if(t&&!this.lowering){
       append(0,t.lo+1,1)
       append(t.lo+1,t.hi+1,t.p,t.drag,t.grip,this.hover*(t.drag===1?1-t.p:t.p))
       append(t.hi+1,n,0)

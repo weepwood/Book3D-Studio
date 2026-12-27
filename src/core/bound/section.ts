@@ -40,12 +40,27 @@ export function bindingSection(c:Dimensions,opening:number,split:number){
 export type Section=ReturnType<typeof bindingSection>
 
 export const HINGE_STEPS=20, BODY_STEPS=32, COLUMNS=HINGE_STEPS+BODY_STEPS+1
+// Ease out of the dense joint gradually. An immediate jump in spacing can
+// fold the first edge triangle back across a thin landscape leaf.
+const stations=Array.from({length:BODY_STEPS+1},(_,i)=>{
+  const t=i/BODY_STEPS
+  return .06*t+.94*t*t*(1.8-.8*t)
+})
 
 // Circular offset curves. A layer closer to the centre of the bend has
 // a shorter arc. Subtract the actual arc length before advancing along
 // the sheet, so no layer stretches to match a neighbour's fore-edge.
 export function arcLength(b:Section,angle:number,depth:number){
   return b.hinge+(b.halfCore-Math.sign(angle)*depth)*Math.abs(angle)
+}
+
+// The sewn edge is shared exactly. At separate internal faces allow a
+// quarter micron per side for the paper surface. Without this clearance
+// a sub-degree turn can round two very different slopes onto the same
+// Float32 triangle. Never change the thickness of the outside envelope.
+export function layerDepth(b:Section,span:Span,boundary:number){
+  const clearance=boundary===0||boundary===b.leaves?0:boundary===span.lo?-.000025:.000025
+  return b.stock-boundary*b.sheet+clearance
 }
 
 export type Point={x:number,z:number}
@@ -77,7 +92,8 @@ export function boardPoint(b:Section,front:boolean,distance:number,depth:number,
 // and the renderer's depth pass.
 export function traceSheet(b:Section,span:Span,boundary:number,row:number,out:Float64Array){
   const p=span.progress,angle=b.aperture*p-b.back
-  const depth=b.stock-boundary*b.sheet,arc=arcLength(b,angle,depth)
+  const root=b.stock-boundary*b.sheet
+  const depth=layerDepth(b,span,boundary),clearance=depth-root,arc=arcLength(b,angle,depth)
   // Sample by material distance, with a dense band at the fold. Equal
   // offsets now use identical stations along the sheet even if their final
   // opening angles differ. Sampling by a fraction of each bend instead
@@ -89,7 +105,11 @@ export function traceSheet(b:Section,span:Span,boundary:number,row:number,out:Fl
   // Limit the tip deflection on approach to the receiving stack. This
   // keeps the shorter side of a loaded packet from folding through itself.
   const lag=span.drag*ease*b.curl*swing/(1+Math.max(0,angle*span.drag)**2)
-  const reach=clamp01(.5+row*span.grip*.5)
+  // Restrict the change in angle *between rows* on landscape stock. The
+  // centreline can still bend fully without stretching the outer cut.
+  const gradient=1.12*b.corner*(.60*Math.abs(lag)+.28*Math.abs(span.lift)*ease)*b.length/b.pageHeight
+  const spread=Math.max(1,gradient/.32)
+  const reach=clamp01(.5+row*span.grip*.5/spread)
   const twist=.2+1.12*b.corner*reach
   const lift=span.lift*ease*twist
   const base=angle+b.tilt
@@ -99,8 +119,16 @@ export function traceSheet(b:Section,span:Span,boundary:number,row:number,out:Fl
   const dense=b.hinge
   let last=0
   for(let j=0;j<COLUMNS;j++){
-    const s=j<=HINGE_STEPS?dense*j/HINGE_STEPS:dense+((j-HINGE_STEPS)/BODY_STEPS)**1.24*(b.length-dense)
-    if(s<=arc)hingePoint(b,angle,depth,s/arc,v)
+    const s=j<=HINGE_STEPS?dense*j/HINGE_STEPS:dense+stations[j-HINGE_STEPS]*(b.length-dense)
+    if(!j)hingePoint(b,angle,root,0,v)
+    else if(s<=arc){
+      hingePoint(b,angle,depth,s/arc,v)
+      if(s<b.hinge*.12&&clearance){
+        const restore=clearance*(1-smooth(s/(b.hinge*.12)))
+        v.x+=restore*b.sin
+        v.z-=restore*b.cos
+      }
+    }
     else{
       if(last<arc)hingePoint(b,angle,depth,1,v)
       const ds=s-Math.max(last,arc)
