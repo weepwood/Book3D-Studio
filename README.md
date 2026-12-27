@@ -10,7 +10,7 @@
 
 复查生产分包时，先构建，再执行 `BOOK3D_PREVIEW=1 npm run test:browser -- original-reader studio-view studio-motion`。需要开发服务器源码的旧引擎测试继续使用默认命令。
 
-保持本机开发服务运行，可用 `npm run inspect:binding` 生成 120 张定位帧和离线检查页。打开 `test-results/studio-poses/index.html`，按 `S` 切换装订线。用 `npm run bench:drag` 检查正反向拖页时抓取点与鼠标的横向偏差，用 `npm run bench:drag -- --hover` 复测按住翘起的纸角。切换到生产预览、记录逐次绘制耗时、按键响应和长书缓存的命令见[工作台验证步骤](docs/studio-binding.md#如何复验)。
+保持本机开发服务运行，可用 `npm run inspect:binding` 生成 120 张定位帧和离线检查页。打开 `test-results/studio-poses/index.html`，按 `S` 切换装订线。用 `npm run bench:drag` 检查正反向拖页时抓取点与鼠标的横向偏差，用 `npm run bench:drag -- --hover` 复测按住翘起的纸角。用 `npm run bench:drag -- --release` 验证短拖松手与甩页，用 `npm run bench:load` 测量首次加载。切换到生产预览、记录逐次绘制耗时、按键响应和长书缓存的命令见[工作台验证步骤](docs/studio-binding.md#如何复验)。
 
 ## 工作台阅读
 
