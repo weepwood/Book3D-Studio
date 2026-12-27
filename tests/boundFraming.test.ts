@@ -63,7 +63,9 @@ function projectionScan(){
     }
   }
   const result=()=>{
-    expect(worst).toBeLessThan(0)
+    // Distances above are measured to the viewport sides and the actual
+    // toolbar edges. Preserve the 12 CSS px cushion, allowing roundoff.
+    expect(-worst).toBeGreaterThanOrEqual(12-1e-4)
     expect(maxDepth).toBeLessThan(1)
     return {projected,margin:-worst}
   }
