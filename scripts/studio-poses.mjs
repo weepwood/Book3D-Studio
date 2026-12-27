@@ -34,17 +34,18 @@ const held=[
   [.3,.84,1,1,.18],[3.4,.63,.91,-1,0],[8.5,.63,.967,-1,0],[20,.5,1,1,0],
   [32,.84,1,0,0,1],[38,.66,1,-1,0],[39,.82,1,-1,0,1],[39.5,.72,1,-1,0],
   [44,.84,1,-1,.18,1],[52,.63,1,-1,0],[55,.84,1,-1,0,.5],
-  [61,.84,1,.25,.18],[63,.9,1,1,0,1],[82,.84,1,-1,0]
+  [61,.84,1,.25,.18],[63,.9,1,1,0,1],[82,.84,1,-1,0],
+  [39,.83,1,1,0,1,1],[54,.84,1,0,0,1,.5],[60,.85,1,-1,.18,1,1]
 ]
 const checks=pickup?views.flatMap(direction=>[1,-1].flatMap(drag=>
-  held.map(([percent,u,load,grip,lift,roll])=>({mode:'pickup',direction,percent,drag,u,load,grip,lift,roll}))
+  held.map(([percent,u,load,grip,lift,roll,compression])=>({mode:'pickup',direction,percent,drag,u,load,grip,lift,roll,compression}))
 )):views.flatMap(direction=>[
   ...steps.map(percent=>({mode:'open',direction,percent})),
   ...[.5,25,50,75,99.5].map(percent=>({mode:'turn',direction,percent})),
   {mode:'packet',direction,percent:50}
 ])
 
-async function pose({mode,percent,direction,drag=1,u,load,grip=-.92,lift=0,roll}){
+async function pose({mode,percent,direction,drag=1,u,load,grip=-.92,lift=0,roll,compression}){
   const driver=window.studioDriver,m=driver.motion,c=driver.c
   const angle=mode==='open'?percent*1.8:180
   const turning=mode!=='open'&&percent>0
@@ -66,7 +67,7 @@ async function pose({mode,percent,direction,drag=1,u,load,grip=-.92,lift=0,roll}
     }else{
       if(lift){m.hint(drag,grip,lift);m.tick(1,c.pageDuration)}
       if(!m.grab(drag,grip))throw Error('无法抓取纸页')
-      if(mode==='pickup')m.turn.pressure={u,load,roll}
+      if(mode==='pickup')m.turn.pressure={u,load,roll,compression}
     }
     m.scrub(p,0)
     if(percent===100)m.release(false,c.pageDuration,true)
@@ -135,7 +136,8 @@ async function pose({mode,percent,direction,drag=1,u,load,grip=-.92,lift=0,roll}
     if(stacks.length<minimum||stacks.length!==m.spans(c.pageCoupling).length)throw Error('异常纸叠数量')
     if(mode==='pickup'){
       const span=stacks[1].userData.span
-      if(span.drag!==drag||span.pressure?.u!==u||span.pressure.load!==load||span.pressure.roll!==roll)
+      if(span.drag!==drag||span.pressure?.u!==u||span.pressure.load!==load||
+        span.pressure.roll!==roll||span.pressure.compression!==compression)
         throw Error('纸页受力状态丢失')
     }
     let gap=0

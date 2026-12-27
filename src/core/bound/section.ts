@@ -6,7 +6,7 @@ export const smooth=(n:number)=>{const t=clamp01(n);return t*t*(3-2*t)}
 
 // Once picked up, the hand keeps the same lever arm and load even
 // through braking, cancelling or catching the other face mid-flight.
-export type Pressure={u:number,load:number,roll?:number}
+export type Pressure={u:number,load:number,roll?:number,compression?:number}
 
 // Coordinates in centimetres. +x runs from the binding to the right edge,
 // +y up the spine and +z toward the reader. Both boundaries describe a
@@ -121,6 +121,11 @@ function pressedSheet(b:Section,span:Span,boundary:number,row:number,angle:numbe
   // that bow past the midpoint, then unwind it before touching down.
   const gauge=b.sheet/b.length
   const roll=pressure.roll?pressure.roll*smooth((pressure.u-.64)/.20)*(1-smooth((gauge-.0035)/.0035)):0
+  // Only the free end of a thin leaf on a shallow core can stay close
+  // to the stack during a grazing pull. Release the extra curvature
+  // before the leading bend turns back towards the receiving stack.
+  const press=pressure.compression?pressure.compression*roll*smooth((pressure.u-.73)/.10)*
+    (1-smooth((b.halfCore/b.length-.015)/.02)):0
   const active=smooth(d/.04)*(1-smooth((d-.42-roll*.16)/(.42-roll*.08)))
   const load=pressure.load*smooth(b.curl/.69)*(1-smooth((gauge-.006)/.021))
   const weight=active*load
@@ -138,12 +143,16 @@ function pressedSheet(b:Section,span:Span,boundary:number,row:number,angle:numbe
   // The shortening of the projected sheet is quadratic in the angle.
   // Blend the first bending mode into an open arc as the edge rises.
   const unfurl=smooth((d-.18)/.26)
-  const bendAngle=1.3+.12*smooth((d-.15)/.25)+roll*(.32+.12*smooth((d-.4)/.15))
-  const amplitude=drag*active*bendAngle*Math.sqrt(load*Math.sin(Math.PI*d))
+  const sine=Math.sin(Math.PI*d)
+  const pinch=press?press*(1-smooth((d-.505)/.115)):0
+  const extra=pinch?pinch*(.22+.07*smooth((d-.35)/.17)):0
+  const bendAngle=extra+1.3+.12*smooth((d-.15)/.25)+roll*(.32+.12*smooth((d-.4)/.15))
+  const amplitude=drag*active*bendAngle*Math.sqrt(load*sine)
   // A shorter lever leaves a longer overhang. Let that tail rise sooner
   // and reduce differential lag so the far corner clears the stack too.
   const lagWeight=(1-.25*roll*smooth((d-.18)/.2))*weight
-  const delay=lagWeight*drag*b.aperture*d*(1-smooth((d-.12)/.43))*Math.min(.75,reach)*smooth(reach/.65)
+  const preload=press?press*weight*drag*.08*(1-smooth((d-.185)/.21))*sine:0
+  const delay=preload+lagWeight*drag*b.aperture*d*(1-smooth((d-.12)/.43))*Math.min(.75,reach)*smooth(reach/.65)
   const twist=(1-.8*roll)*.2*span.grip*(row-span.grip)*b.corner/spread*lag*unfurl*reach**3
   const mid=(span.lo+span.hi)/(2*b.leaves)
   const crown=camber(b,p,mid)
@@ -153,12 +162,18 @@ function pressedSheet(b:Section,span:Span,boundary:number,row:number,angle:numbe
   // Let the crest travel towards the fore-edge as the leaf tips over.
   // Keeping it fixed here can pull the contact back towards the reader.
   const frequency=1.16-.34*roll*smooth((d-.43)/.27)
+  // Support the overhanging tip until the crease opens. Then flatten
+  // both slopes towards the horizontal. Staying below half a radian
+  // keeps the angular map monotone even at the steepest part.
+  const tip=pinch*weight*drag*.52*sine
+  const flatten=press?weight*press*.49*smooth((d-.36)/.185):0
   const curve=(t:number)=>{
     const x=clamp01(t/reach),root=smooth(x/ramp)
     const wave=unfurl<1?Math.sin(2*Math.PI*x)*(1-unfurl):0
     const bow=unfurl?wave+Math.cos(Math.PI*Math.min(1,frequency*x))*root*unfurl:wave
-    return amplitude*bow-delay*root+weight*((crown?crownSlope(crown,t):0)+
+    const slope=(tip?tip*smooth((t-.72)/.235):0)+amplitude*bow-delay*root+weight*((crown?crownSlope(crown,t):0)+
       (lift?lift*smooth((t-.45)/.55):0)+(twist?twist*smooth((t-.1)/.85):0))
+    return flatten?slope-flatten*root*Math.sin(2*(angle+b.tilt+slope)):slope
   }
   return (t:number,bend:number,slope:number)=>{
     const rest=bend*(1-weight)+(align?align*(crownSlope(crown,t)-slope):0)

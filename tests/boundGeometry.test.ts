@@ -263,6 +263,18 @@ describe('embedded binding solids',()=>{
       inspect(c,m)
     }
   },20000)
+  it('supports the rolled tip and keeps a low crease clear of both stacks',()=>{
+    const c={...defaults,width:250,height:120,pageCount:40,thickness:8,boardThickness:3,
+      pageInset:3,coverFlex:1,pageCurl:1,pageCorner:1,autoThickness:false}
+    for(const dir of [1,-1])for(const [start,u,grip,d] of [[0,.83,1,.39],[19,.85,-1,.60]]){
+      const m=new LeafMotion(40,dir>0?start:20-start,180)
+      expect(m.grab(dir,grip)).toBe(true)
+      grabPath(c,m,u,(x,_y,z)=>20*x+dir*42*z,180)
+      expect(m.turn!.pressure?.compression).toBe(1)
+      m.scrub(dir>0?d:1-d,0)
+      inspect(c,m)
+    }
+  },20000)
   it('holds the lifted sheet and restores its complete mesh on a round trip',()=>{
     for(const dir of [1,-1])for(const hand of [1,-1]){
       const c={...defaults,width:90,height:120,thickness:80,pageCount:40,pageCorner:1,pageCurl:1}
@@ -492,6 +504,10 @@ if(import.meta.env.MODE==='stress'){
         [.216,-1,0,.75,n-1],[.63,1,0,.75,0],[.84,-1,.18,.75,n-1],
         [.63,-1,0,.75,Math.floor(n/2)],[.84,-1,.18,1.5,0],[.90,1,0,1.5,n-1]
       ]
+      // A thick core or stiff stock cannot form a low, tight crease.
+      const b=bindingSection(c,1,1)
+      if(b.halfCore/b.length<.035&&b.sheet/b.length<.007)
+        pickups.push([.83,1,0,2.1,0],[.85,-1,.18,2.1,n-1])
       for(const dir of [1,-1])for(const [u,hand,lift,ratio,start] of pickups){
         const m=new LeafMotion(c.pageCount,dir>0?start:n-start,180)
         if(lift){m.hint(dir,hand,lift);m.tick(.6,.85)}
@@ -499,6 +515,7 @@ if(import.meta.env.MODE==='stress'){
         grabPath(c,m,u,(x,_y,z)=>20*(x+dir*ratio*z),180)
         expect(m.turn!.pressure?.u).toBe(u)
         if(ratio>1)expect(m.turn!.pressure?.roll).toBe(1)
+        if(ratio>2)expect(m.turn!.pressure?.compression).toBe(1)
         for(const d of [.001,.034,.04,.065,.085,.12,.2,.28,.38,.39,.46,.5,.52,.55,.61,.63,.72,.82]){
           m.scrub(dir>0?d:1-d,0)
           verify(m)
@@ -506,7 +523,7 @@ if(import.meta.env.MODE==='stress'){
         await new Promise(resolve=>setTimeout(resolve,0))
       }
       report()
-    },90000)
+    },180000)
   }
   let seed=7632
   const random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296}

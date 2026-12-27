@@ -343,7 +343,9 @@ describe('embedded reading motion',()=>{
       expect(flat.roll).toBeUndefined()
       expect(pickup(-1.5)).toBeUndefined()
       expect(pickup(1)!.roll).toBeCloseTo(.5,9)
-      expect(pickup(1.5)).toEqual({u:.84,load:1,roll:1})
+      expect(pickup(1.4)).toEqual({u:.84,load:1,roll:1})
+      expect(pickup(1.665)!.compression).toBeCloseTo(.5,9)
+      expect(pickup(2.1)).toEqual({u:.84,load:1,roll:1,compression:1})
     }
   })
   it('bounds the projection work at re-grab and only looks up the path during a drag',()=>{

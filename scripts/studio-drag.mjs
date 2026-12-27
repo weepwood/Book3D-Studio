@@ -13,13 +13,15 @@ const cases={
   short:[{pageCount:2,thickness:60,autoThickness:false,pageCurl:1,pageCorner:1},.76,.34],
   angle:[{yaw:10,pitch:5},.73,.5]
 }
-const angled=process.argv.includes('--angles')
-const angles=[0,10,18,25,32,38,42,48,55,65,78]
-const distances=[4,6,8,12,16,22,32,48,64,96,128]
+const dense=process.argv.includes('--dense')
+const angled=dense||process.argv.includes('--angles')
+// Closely spaced gestures can expose a reversal between two checkpoints.
+const angles=dense?[55,58,61,63,65,67,78]:[0,10,18,25,32,38,42,48,55,65,78]
+const distances=dense?Array.from({length:125},(_,i)=>i+4):[4,6,8,12,16,22,32,48,64,96,128]
 const hover=process.argv.includes('--hover')
 const release=process.argv.includes('--release')
 const touch=process.argv.includes('--touch')
-if(hover&&release||touch&&!release||angled&&(hover||release))throw Error('请分别运行 --angles、--hover、--release 或 --release --touch')
+if(hover&&release||touch&&!release||angled&&(hover||release))throw Error('请分别运行 --angles、--dense、--hover、--release 或 --release --touch')
 const raised={pageHover:1,pageCorner:1}
 const corners={
   lower:[{},.82,.735],

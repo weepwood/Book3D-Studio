@@ -451,7 +451,7 @@ test('滚轮追踪纸面，工具栏缩放保留视心，重置恢复构图',asy
   expect(errors).toEqual([])
 })
 
-for(const [angle,dir] of [[0,1],[38,1],[45,-1],[55,1],[55,-1]]){
+for(const [angle,dir] of [[0,1],[38,1],[45,-1],[55,1],[55,-1],[58,-1],[65,1],[65,-1]]){
   test(`${angle}° ${dir>0?'前翻':'后翻'}起翻与回拖时，抓住的纸面坐标跟随鼠标横向移动`,async({page})=>{
     await page.setViewportSize({width:1360,height:850})
     const {stable,iframe,errors}=await start(page,{
@@ -469,7 +469,7 @@ for(const [angle,dir] of [[0,1],[38,1],[45,-1],[55,1],[55,-1]]){
     expect(grip.face).toBe(+(dir<0))
     expect(grip.u).toBeCloseTo(.85,1)
     await page.mouse.down()
-    for(const distance of [4,8,16,22,30,32,38,48,64,32,16,8]){
+    for(const distance of [4,8,16,18,22,29,30,32,36,38,48,64,32,16,8]){
       await move(distance)
       const point=await frame.evaluate(()=>(window as MeasuredGrip).sampleHold())
       expect(point.held).toBe(true)

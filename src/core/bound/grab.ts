@@ -52,7 +52,10 @@ export function grabPath(c:Dimensions,motion:LeafMotion,materialU:number,
       // At grazing angles the rise can project farther horizontally than
       // the pull. Start a rolling bend and carry it through any reversal.
       const roll=smooth((ratio-.8)/.4)
-      turn.pressure=roll?{u,load,roll}:{u,load}
+      const compression=smooth((ratio-1.45)/.43)
+      turn.pressure={u,load}
+      if(roll)turn.pressure.roll=roll
+      if(compression)turn.pressure.compression=compression
     }
   }
   const span={lo:turn.lo+1,hi:turn.hi+1,progress:0,lift:0,
