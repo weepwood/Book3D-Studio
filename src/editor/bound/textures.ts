@@ -8,6 +8,24 @@ import type {Kit} from './runtime'
 
 type Page={texture:CanvasTexture,loading?:boolean,failed?:boolean}
 
+function samePrint(old:BookConfig,next:BookConfig,i:number){
+  if(old.pageImages[i]!==next.pageImages[i])return false
+  if(i!==0||next.pageImages[0])return true
+  return old.title===next.title&&old.subtitle===next.subtitle&&
+    old.author===next.author&&old.ornament===next.ornament
+}
+
+// Used when the stock and size are unchanged. A front-side edit may
+// also be visible through the back, but never through the next sheet.
+export function needsReprint(old:BookConfig,next:BookConfig,i:number){
+  if(i<0)return false
+  if(i>=next.pageCount||!samePrint(old,next,i))return true
+  const other=i^1
+  const before=other<old.pageCount?old.pageBleed:0
+  const after=other<next.pageCount?next.pageBleed:0
+  return before!==after||!!after&&!samePrint(old,next,other)
+}
+
 function canvas(w:number,h:number){
   const surface=document.createElement('canvas')
   surface.width=w;surface.height=h
@@ -83,7 +101,17 @@ export class PageCache {
     }
     clearTimeout(this.sizeTimer)
     this.pending=undefined
-    if(changed)this.clear()
+    if(changed){
+      if(resized||old.paperColor!==c.paperColor)this.clear()
+      else{
+        clearTimeout(this.warmTimer)
+        for(const [i,page] of this.entries){
+          if(!needsReprint(old,c,i))continue
+          page.texture.dispose()
+          this.entries.delete(i)
+        }
+      }
+    }
     this.config=c
   }
   flush(){
@@ -113,8 +141,8 @@ export class PageCache {
   // presenting its page number. Background warming never blocks a capture.
   prepare(spans:Span[]){
     clearTimeout(this.warmTimer)
-    if(!this.config.pageImages.length)return true
     this.visible.clear()
+    if(!this.config.pageImages.length)return true
     for(const span of spans){
       for(const index of [span.lo*2-2,span.hi*2-3]){
         this.visible.add(index>=0&&index<this.config.pageCount?index:-1)
