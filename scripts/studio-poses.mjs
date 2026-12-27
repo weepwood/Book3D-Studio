@@ -4,6 +4,7 @@ import {openBrowser,url} from './studio-browser.mjs'
 import {mkdir,writeFile} from 'node:fs/promises'
 
 const dir='test-results/studio-poses'
+const seams=process.argv.includes('--seams')
 const modes=['open','turn','joint','top','side','oblique']
 const steps=[0,25,50,75,100]
 const samples=[
@@ -15,12 +16,21 @@ const samples=[
     title:'After the Light',coverColor:'#202b44',inkColor:'#c7d6f0',finish:'gloss',roughness:.24}
 ]
 
-async function pose({mode,percent}){
+if(seams)samples.push({width:90,height:320,pageCount:40,pageIndex:11,thickness:80,autoThickness:false,
+  boardThickness:.8,spineStyle:'rounded',pageCurl:1,pageCorner:1})
+const views=['front','back','spine','side','top','oblique','perspective']
+const checks=views.flatMap(direction=>[
+  ...steps.map(percent=>({mode:'open',direction,percent})),
+  ...[.5,25,50,75,99.5].map(percent=>({mode:'turn',direction,percent})),
+  {mode:'packet',direction,percent:50}
+])
+
+async function pose({mode,percent,direction}){
   const driver=window.studioDriver,m=driver.motion,c=driver.c
   const angle=mode==='open'?percent*1.8:180
   const turning=mode!=='open'&&percent>0
-  const joint=mode==='joint',sloped=mode==='oblique'
-  const view=joint||mode==='top'?'top':mode==='side'?'side':sloped?'front':'perspective'
+  const joint=mode==='joint',axis=direction??mode,sloped=axis==='oblique'
+  const view=joint?'top':sloped?'front':axis==='open'||axis==='turn'?'perspective':axis
   window.studioPose(view,false,1)
   // The close-up and the full top view use the same axis. Explicitly
   // reset the lens between poses even when the preset did not change.
@@ -29,7 +39,10 @@ async function pose({mode,percent}){
     x:sloped?-34*rad:0,y:sloped?42*rad:0})
   m.sync(c.pageCount,c.pageIndex,angle,c.pageDuration,true)
   if(turning){
-    if(!m.grab(1,-.92))throw Error('无法抓取右页')
+    if(mode==='packet'){
+      m.sync(c.pageCount,Math.ceil(c.pageCount/2),180,c.pageDuration)
+      if(!m.pause())throw Error('无法暂停跳转')
+    }else if(!m.grab(1,-.92))throw Error('无法抓取右页')
     m.scrub(percent/100,0)
     if(percent===100)m.release(false,c.pageDuration,true)
   }
@@ -46,11 +59,41 @@ async function pose({mode,percent}){
     const panY=(camera.panY/camera.zoom-y)*zoom
     window.studioRestore({...camera,zoom,panX,panY})
   }
-  const png=await window.studioCapture(1,false,1600)
+  const png=await window.studioCapture(1,Boolean(direction),direction?1024:1600)
   const {opening,progress,settled}=driver.snapshot()
   if(Math.abs(opening-angle/180)>1e-6||
-      (turning&&percent<100&&progress!==percent/100)||
+      (turning&&percent<100&&(progress===null||Math.abs(progress-percent/100)>1e-6))||
       settled!==c.pageIndex+Number(turning&&percent===100))throw Error('画面未到达指定姿态')
+  if(direction){
+    // Sample the central 88% of the sewn axis in the actual transparent
+    // export. Deduplicate pixels where an end-on view foreshortens it.
+    const image=await createImageBitmap(png)
+    const canvas=document.createElement('canvas')
+    const w=canvas.width=image.width,h=canvas.height=image.height
+    if(Math.max(w,h)!==1024)throw Error('导出尺寸异常')
+    const ctx=canvas.getContext('2d')
+    ctx.drawImage(image,0,0)
+    image.close()
+    const data=ctx.getImageData(0,0,w,h).data
+    if(data[3]!==0)throw Error('透明背景未生效')
+    const end=side=>{
+      const point=driver.book.position.clone().set(0,c.height*.044*side,0)
+      point.applyMatrix4(driver.book.matrixWorld).project(driver.store.camera)
+      return [(1+point.x)*w/2,(1-point.y)*h/2]
+    }
+    const a=end(-1),b=end(1)
+    const steps=Math.max(1,Math.ceil(2*Math.hypot(b[0]-a[0],b[1]-a[1])))
+    const seen=new Set()
+    let minAlpha=255
+    for(let i=0;i<=steps;i++){
+      const x=Math.floor(a[0]+(b[0]-a[0])*i/steps),y=Math.floor(a[1]+(b[1]-a[1])*i/steps)
+      if(!(x>=0&&x<w&&y>=0&&y<h))throw Error('装订线超出导出区域')
+      const offset=y*w+x
+      seen.add(offset)
+      minAlpha=Math.min(minAlpha,data[4*offset+3])
+    }
+    return {a,b,pixels:seen.size,minAlpha,opening,progress,settled}
+  }
   const src=await new Promise((resolve,reject)=>{
     const r=new FileReader()
     r.onload=()=>resolve(r.result)
@@ -65,8 +108,10 @@ async function pose({mode,percent}){
 const browser=await openBrowser()
 try{
   const frames=[]
-  for(const sample of samples){
-    const page=await browser.newPage({viewport:{width:1490,height:894},deviceScaleFactor:1})
+  const viewport=seams?{width:1360,height:850}:{width:1490,height:894}
+  await mkdir(dir,{recursive:true})
+  for(const [id,sample] of samples.entries()){
+    const page=await browser.newPage({viewport,deviceScaleFactor:1})
     const errors=[]
     page.on('pageerror',e=>errors.push(e.message))
     page.on('console',e=>{
@@ -79,6 +124,17 @@ try{
     await page.frameLocator('iframe').locator('canvas').first().waitFor()
     await page.locator('.original-status').waitFor({state:'hidden'})
     const frame=page.frames().find(f=>f.url().includes('studio=1'))
+    if(seams){
+      for(const check of checks){
+        const result=await frame.evaluate(pose,check)
+        const entry={id,...check,...result}
+        if(errors.length||result.minAlpha<240)throw Error(JSON.stringify({entry,errors}))
+        frames.push(entry)
+      }
+      await page.close()
+      console.log(sample.pageCount+' 页 · '+checks.length+' 次装订线检查')
+      continue
+    }
     await mkdir(dir+'/'+sample.pageCount,{recursive:true})
     for(const mode of modes)for(const percent of steps){
       const {src,...readback}=await frame.evaluate(pose,{mode,percent})
@@ -91,6 +147,7 @@ try{
     await page.close()
     console.log(sample.pageCount+' 页 · '+modes.length*steps.length+' 张')
   }
-  await writeFile(dir+'/poses.json',JSON.stringify({browser:browser.version(),samples,frames},null,2))
-  console.log(dir)
+  const file=dir+(seams?'/seams.json':'/poses.json')
+  await writeFile(file,JSON.stringify({browser:browser.version(),viewport,samples,frames},null,2))
+  console.log(file)
 }finally{await browser.close()}
