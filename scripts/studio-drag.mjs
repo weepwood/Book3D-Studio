@@ -1,6 +1,7 @@
 // Drive real pointer events. Follow the originally touched UV on the
 // indexed rendering surface, independently of the gesture predictor.
 import assert from 'node:assert/strict'
+import {installGripProbe} from './studio-grip.mjs'
 import {openBrowser,url} from './studio-browser.mjs'
 import {observeRelease,releaseTrial,releaseSummary} from './studio-release.mjs'
 
@@ -12,10 +13,13 @@ const cases={
   short:[{pageCount:2,thickness:60,autoThickness:false,pageCurl:1,pageCorner:1},.76,.34],
   angle:[{yaw:10,pitch:5},.73,.5]
 }
+const angled=process.argv.includes('--angles')
+const angles=[0,10,18,25,32,38,42,48,55,65,78]
+const distances=[4,6,8,12,16,22,32,48,64,96,128]
 const hover=process.argv.includes('--hover')
 const release=process.argv.includes('--release')
 const touch=process.argv.includes('--touch')
-if(hover&&release||touch&&!release)throw Error('请分别运行 --hover、--release 或 --release --touch')
+if(hover&&release||touch&&!release||angled&&(hover||release))throw Error('请分别运行 --angles、--hover、--release 或 --release --touch')
 const raised={pageHover:1,pageCorner:1}
 const corners={
   lower:[{},.82,.735],
@@ -28,60 +32,13 @@ const corners={
 const viewport={width:1360,height:850}
 const portions=[.04,.08,.16,.22,.30,.38,.45,.52,.61,.72,.82,.90]
 
-function identify([x,y]){
-  const d=window.studioDriver,k=d.kit,ray=new k.Raycaster()
-  ray.setFromCamera(new k.Vector2(2*x/innerWidth-1,1-2*y/innerHeight),d.store.camera)
-  const hit=ray.intersectObjects(d.book.children.filter(n=>n.visible),true)[0]
-  if(!hit?.object.userData.span||hit.face.materialIndex===2)throw Error('起点未命中纸面')
-  const {x:u,y:v}=hit.uv,face=hit.face.materialIndex
-  // Static and moving stacks have different topology. Locate the triangle
-  // in the moving face, including its mirrored U on a backward turn.
-  function locate(geometry){
-    const {index,attributes:{uv},groups}=geometry
-    const {start,count}=groups[face]
-    for(let i=start;i<start+count;i+=3){
-      const ids=[index.getX(i),index.getX(i+1),index.getX(i+2)]
-      const [a,b,c]=ids
-      const x=uv.getX(a),y=uv.getY(a),bx=uv.getX(b)-x,by=uv.getY(b)-y
-      const cx=uv.getX(c)-x,cy=uv.getY(c)-y,area=bx*cy-by*cx
-      if(!area)continue
-      const p=((u-x)*cy-(v-y)*cx)/area,q=(bx*(v-y)-by*(u-x))/area
-      if(Math.min(1-p-q,p,q)>=-1e-6)return {ids,weights:[1-p-q,p,q]}
-    }
-    throw Error('在翻动的纸页上找不到抓取点')
-  }
-  const edge=face?'hi':'lo',layer=hit.object.userData.span[edge]
-  const samples=new Map()
-  window.sampleHold=async(corner=false)=>{
-    await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))
-    const {progress,held,frame}=d.snapshot()
-    const mesh=d.book.children.find(o=>{
-      const span=o.userData.span
-      return o.visible&&span&&(corner?span[edge]===layer:span.drag)
-    })
-    if(!mesh||(!corner&&!held))return {progress,held}
-    if(!samples.has(mesh))samples.set(mesh,locate(mesh.geometry))
-    const {ids,weights}=samples.get(mesh)
-    const position=mesh.geometry.attributes.position
-    const point=new k.Vector3(),vertex=new k.Vector3()
-    ids.forEach((id,i)=>point.addScaledVector(vertex.fromBufferAttribute(position,id),weights[i]))
-    point.applyMatrix4(mesh.matrixWorld).project(d.store.camera)
-    return {progress,held,frame,x:(point.x+1)*innerWidth*.5,y:(1-point.y)*innerHeight*.5}
-  }
-  const {width,height,thickness,pageCount}=d.c
-  const gl=d.store.gl.getContext(),ext=gl.getExtension('WEBGL_debug_renderer_info')
-  return {u:face?1-u:u,v,face,zoom:window.studioRemember().zoom,w:innerWidth,h:innerHeight,
-    c:{width,height,thickness,pageCount},start:d.snapshot().settled,
-    renderer:ext?gl.getParameter(ext.UNMASKED_RENDERER_WEBGL):'unknown'}
-}
-
 async function drag(frame,move,ix,dir,width){
   const samples=[]
   let last=+(dir<0)
-  for(const t of portions){
-    const target=ix-Math.round(2*(ix-width/2)*t)
+  for(const t of angled?distances:portions){
+    const target=ix-(angled?dir*t:Math.round(2*(ix-width/2)*t))
     await move(target)
-    const {held,progress,x}=await frame.evaluate(()=>window.sampleHold())
+    const {held,progress,x,y}=await frame.evaluate(()=>window.sampleHold())
     assert.ok(held&&Number.isFinite(progress))
     assert.ok(dir*(progress-last)>=-1e-6,'单向移动时进度倒退')
     last=progress
@@ -89,8 +46,8 @@ async function drag(frame,move,ix,dir,width){
       assert.equal(progress,+(dir>0),'活动纸页提前消失')
       continue
     }
-    assert.ok(Number.isFinite(x))
-    samples.push({target,progress,error:x-target})
+    assert.ok(Number.isFinite(x)&&Number.isFinite(y))
+    samples.push({target,progress,error:x-target,...(angled?{x,y}:{})})
   }
   assert.ok(samples.length)
   return {samples}
@@ -143,14 +100,17 @@ async function exercise(browser,label,dir,cfg,x,y,zoom,size=viewport){
       await frame.evaluate(z=>window.studioZoom(z),zoom)
       await idle()
     }
-    const ix=Math.round(rect.width*(dir===1?x:1-x)),iy=Math.round(rect.height*y)
+    await frame.evaluate(installGripProbe)
+    const [ix,iy]=angled?await frame.evaluate(dir=>window.locatePaper(dir),dir):
+      [Math.round(rect.width*(dir===1?x:1-x)),Math.round(rect.height*y)]
     const move=x=>page.mouse.move(rect.x+x,rect.y+iy)
     if(!touch)await move(ix)
     if(hover)await frame.waitForFunction(()=>window.studioDriver.book.children.some(o=>o.visible&&o.userData.span?.lift))
     await idle()
-    const actual=await frame.evaluate(identify,[ix,iy])
+    const actual=await frame.evaluate(at=>window.identifyGrip(at),[ix,iy])
     assert.equal(actual.face,+(dir<0))
     assert.equal(actual.start,start)
+    if(angled)assert.ok(Math.abs(actual.u-.84)<.04&&Math.abs(actual.v-.5)<.01,'角度 '+label+' 的抓取点偏离目标')
     assert.ok(Math.abs(actual.zoom-zoom)<1e-5)
     if(release){
       const strokes=await releaseTrial({page,frame,rect,ix,iy,dir,start,idle,touch})
@@ -174,14 +134,18 @@ async function exercise(browser,label,dir,cfg,x,y,zoom,size=viewport){
 function summarize(trials){
   const errors=trials.flatMap(t=>t.samples.map(s=>Math.abs(s.error))).sort((a,b)=>a-b)
   const p=q=>+errors[Math.floor((errors.length-1)*q)].toFixed(3)
-  return {grips:trials.length,measured:errors.length,landed:trials.length*portions.length-errors.length,
+  return {grips:trials.length,measured:errors.length,landed:trials.length*(angled?distances.length:portions.length)-errors.length,
     medianPx:p(.5),p95Px:p(.95),maxPx:p(1)}
 }
 
 const browser=await openBrowser()
 try{
   const trials=[]
-  if(release){
+  if(angled){
+    for(const angle of angles)for(const dir of [1,-1]){
+      trials.push(await exercise(browser,angle,dir,{pitch:5,yaw:dir*angle-28},0,0,1))
+    }
+  }else if(release){
     const sizes=[{width:320,height:700},{width:390,height:844}]
     if(!touch)sizes.push(viewport)
     for(const size of sizes)for(const zoom of [1,3])for(const dir of [1,-1]){
@@ -194,7 +158,8 @@ try{
     }
   }
   const max=k=>+Math.max(...trials.map(t=>t[k])).toFixed(4)
-  const results=release?releaseSummary(trials,touch):hover?{grips:trials.length,maxDownPx:max('downPx'),maxDownFrames:max('downFrames'),
+  const results=angled?{distances,byAngle:angles.map(angle=>({angle,...summarize(trials.filter(t=>t.label===angle))}))}:
+    release?releaseSummary(trials,touch):hover?{grips:trials.length,maxDownPx:max('downPx'),maxDownFrames:max('downFrames'),
     maxStopPx:max('stopPx'),maxStopFrames:max('stopFrames'),maxReturnPx:max('returnPx')}:
     {regular:summarize(trials.filter(t=>t.label!=='angle')),oblique:summarize(trials.filter(t=>t.label==='angle'))}
   console.log(JSON.stringify({browser:browser.version(),renderer:trials[0].renderer,viewport:release?undefined:viewport,...results,

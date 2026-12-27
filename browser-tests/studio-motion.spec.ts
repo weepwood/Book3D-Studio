@@ -1,4 +1,5 @@
 import {test,expect,type Page} from '@playwright/test'
+import {installGripProbe} from '../scripts/studio-grip.mjs'
 import type {StudioDriver} from '../src/editor/bound/driver'
 import {choose} from './select-helper'
 
@@ -6,6 +7,10 @@ type Studio=Window & {
   studioDriver:StudioDriver
   studioRemember:()=>{zoom:number,view:string,panX:number,panY:number}
   studioCapture:(scale:number,transparent:boolean,edge?:number)=>Promise<Blob>
+}
+type MeasuredGrip=Window & {
+  identifyGrip:(at:number[])=>{face:number,u:number}
+  sampleHold:()=>Promise<{x:number,progress:number,held:boolean}>
 }
 async function start(page:Page,config:Record<string,unknown>={}){
   const errors:string[]=[]
@@ -440,6 +445,33 @@ test('滚轮追踪纸面，工具栏缩放保留视心，重置恢复构图',asy
   await page.getByRole('button',{name:'重置视角'}).click()
   await expect.poll(view).toMatchObject({panX:0,panY:0,zoom:1})
   await stable(0)
+  expect(errors).toEqual([])
+})
+
+test('斜视起翻与回拖时，抓住的纸面坐标跟随鼠标横向移动',async({page})=>{
+  await page.setViewportSize({width:1360,height:850})
+  const {stable,iframe,errors}=await start(page,{
+    opening:180,pageIndex:3,pageHover:0,pageDuration:.3,yaw:10,pitch:5
+  })
+  await stable(3)
+  const frame=page.frames().find(f=>f.url().includes('studio=1'))!
+  const rect=(await iframe.boundingBox())!
+  const x=Math.round(rect.width*.73),y=Math.round(rect.height*.5)
+  const move=(dx:number)=>page.mouse.move(rect.x+x-dx,rect.y+y)
+  await frame.evaluate(installGripProbe)
+  await move(0)
+  const grip=await frame.evaluate(at=>(window as MeasuredGrip).identifyGrip(at),[x,y])
+  expect(grip.face).toBe(0)
+  expect(grip.u).toBeCloseTo(.85,1)
+  await page.mouse.down()
+  for(const distance of [8,16,32,64,32,16,8]){
+    await move(distance)
+    const point=await frame.evaluate(()=>(window as MeasuredGrip).sampleHold())
+    expect(point.held).toBe(true)
+    expect(Math.abs(point.x-(x-distance))).toBeLessThan(2)
+  }
+  await page.mouse.up()
+  await stable(3)
   expect(errors).toEqual([])
 })
 
