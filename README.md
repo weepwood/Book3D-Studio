@@ -1,5 +1,7 @@
 # Book3D Studio
 
+[打开工作台](https://weepwood.github.io/Book3D-Studio/) · [下载稳定版](https://github.com/weepwood/Book3D-Studio/releases/latest) · [更新日志](CHANGELOG.md) · [问题跟踪](https://github.com/weepwood/Book3D-Studio/issues)
+
 在浏览器里编辑封面、书脊和内页，预览翻页并导出 PNG。工作台复用本地阅读器的渲染环境和封面材质，书板、书脊、书芯与活动纸页由项目尺寸共同生成。独立演示保留原书的模型与翻页方式。详见[原版阅读器](docs/original-reader.md)、[翻页与装订验证](docs/studio-binding.md)和[迭代方案](docs/studio-iteration.md)。
 
 ## 运行和验证
@@ -10,7 +12,17 @@
 
 复查生产分包时，先构建，再执行 `BOOK3D_PREVIEW=1 npm run test:browser -- original-reader studio-view studio-motion`。需要开发服务器源码的旧引擎测试继续使用默认命令。
 
-保持本机开发服务运行，可用 `npm run inspect:binding` 生成 120 张定位帧和离线检查页。打开 `test-results/studio-poses/index.html`，按 `S` 切换装订线。用 `npm run bench:drag` 检查正反向拖页时抓取点与鼠标的横向偏差，用 `npm run bench:drag -- --hover` 复测按住翘起的纸角。用 `npm run bench:drag -- --release` 验证短拖松手与甩页，用 `npm run bench:load` 测量首次加载。切换到生产预览、记录逐次绘制耗时、按键响应和长书缓存的命令见[工作台验证步骤](docs/studio-binding.md#如何复验)。
+保持本机开发服务运行，按需选择以下检查。切换到生产预览、按键响应和长书缓存的命令见[工作台验证步骤](docs/studio-binding.md#如何复验)。
+
+| 目标 | 命令 |
+| --- | --- |
+| 浏览 120 张定位帧 | 运行 `npm run inspect:binding`，打开 `test-results/studio-poses/index.html`，按 `S` 切换装订线 |
+| 检查透明图的书脊和纸根 | `npm run inspect:binding -- --seams` 检查开合、翻页和整叠跳转，`npm run inspect:binding -- --pickup` 检查按住纸页时的弯曲和反翻 |
+| 检查实际抓住的点 | `npm run bench:drag`。加 `-- --angles` 比较 11 种视角，或加 `-- --dense` 逐像素检查大斜角 |
+| 复测抬角和松手 | `npm run bench:drag -- --hover`、`npm run bench:drag -- --release`，后者可加 `--touch` 模拟单指 |
+| 测量首次加载和翻页 | `npm run bench:load`、`npm run bench:studio`、`npm run bench:held` 分别记录启动、自动翻动和手持拖动 |
+| 复现开书后立即翻页 | `npm run bench:opening` 测开书、点击下一页、按右方向键，附加 `-- --stalls` 模拟慢帧 |
+| 检查传给显卡的网格 | `npm run bench:buffers` 统计上传字节并回读数据。耗时测量另行执行 |
 
 ## 工作台阅读
 
@@ -18,7 +30,11 @@
 
 支持 2 至 40 个印刷面。每张纸有正反两面，前后各有一张环衬。可导入本地图片，未提供图像的纸面使用扉页及六组循环图文样稿。厚度可自动估算或手动指定。当前模型按装订截面和纸张弧长计算形变，尚未验证所有连续动作下的接触。PNG 可选透明背景，最长边为 4096 像素。
 
-## V0.8.0 · 三维几何可靠性（发布候选）
+## v0.10.0 · 连续翻页与装订
+
+本版整合默认阅读器、工作台与装订模型。可从 [2 至 40 页的翻页复验](docs/studio-binding.md)查看实测数据、复现步骤和验证边界。[独立试验版](https://weepwood.github.io/Book3D-Studio/preview/) 保留 v0.9.0-preview.1 及其隔离的本地存储。
+
+## V0.8.0 · 旧引擎的三维几何诊断
 - 默认几何修复受书芯支撑时的后封面局部穿透，保留装订根部与书芯厚度。
 - 新增 AABB/BVH 实际变形网格检测、穿透/共面/正常支撑分类、实体包含与非邻接自碰撞诊断。
 - 可选实验模式包含几何反馈、线性轨迹扫掠及独立 Worker；正常渲染不启动 Worker。
