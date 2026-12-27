@@ -116,7 +116,8 @@ export function traceSheet(b:Section,span:Span,boundary:number,row:number,out:Fl
   const base=angle+b.tilt
   const arch=(1-p)*(1-Math.pow(boundary/b.leaves,4))-p*(1-Math.pow(1-boundary/b.leaves,4))
   // Relax the resting camber in flight before applying the corner twist.
-  const rise=arch*(b.aperture/Math.PI)*(.78+.34*b.curl)*(1-smooth(Math.sin(Math.PI*p)*1.9))
+  // Limit the absolute rise on wide sheets using the shorter dimension.
+  const rise=arch*(b.aperture/Math.PI)*(1.6+1.5*b.curl)*Math.min(1,1.45*b.pageHeight/b.length)*(1-smooth(Math.sin(Math.PI*p)*1.9))
   const dense=b.hinge
   let last=0
   for(let j=0;j<COLUMNS;j++){
@@ -134,7 +135,9 @@ export function traceSheet(b:Section,span:Span,boundary:number,row:number,out:Fl
       if(last<arc)hingePoint(b,angle,depth,1,v)
       const ds=s-Math.max(last,arc)
       const t=(s-arc-ds*.5)/body
-      const bow=rise*t*(1-t)**2*(2-5*t)
+      // Slope of t²(1-t)⁴. The crown sits a third of the way along the
+      // free sheet, with a flat tangent at the hinge and the fore-edge.
+      const bow=rise*t*(1-t)**3*(2-6*t)
       const bend=lag*((.25+.8*twist)*smooth((t-.20)/.72)-
         (.94-.38*twist)*Math.sin(Math.PI*t))+
         lift*smooth((t-.45)/.55)+Math.asin(bow)

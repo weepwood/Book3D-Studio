@@ -1,8 +1,18 @@
 import type * as T from 'three'
 import {boardPoint,smooth,type Section} from '../../core/bound/section'
+import type {BookConfig} from '../../core/schema'
 
 const distance=150,worldHeight=28.5
 export const tableZ=-36
+
+// Ease from the standing cover to a slightly inclined reading surface.
+// Explicit view presets keep their own axes all the way through the turn.
+export function orientBook(rotation:T.Euler,c:Pick<BookConfig,'pitch'|'yaw'>,opening:number,
+  pose?:{x:number,y:number},fixed?:[number,number]){
+  const f=smooth(opening),rad=Math.PI/180
+  return rotation.set((fixed?.[0]??(c.pitch+4-29*f)*rad)+(pose?.x??0),
+    (fixed?.[1]??(c.yaw+58-30*f)*rad)+(pose?.y??0),fixed?0:(1-f)*3*rad,'YXZ')
+}
 
 // The nearer surface of a thick book needs less translation per CSS pixel.
 export function panUnit(height:number,z=tableZ){

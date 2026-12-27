@@ -4,10 +4,10 @@ import {Euler,Matrix4,Object3D,PerspectiveCamera,Vector3} from 'three'
 import {defaults,type BookConfig} from '../src/core/schema'
 import {LeafMotion} from '../src/core/bound/motion'
 import {grabPath} from '../src/core/bound/grab'
-import {bindingSection,COLUMNS,smooth} from '../src/core/bound/section'
+import {bindingSection,COLUMNS} from '../src/core/bound/section'
 import {blockRows,blockSlot,makeBlock} from '../src/core/bound/block'
 import {makeJacket} from '../src/core/bound/jacket'
-import {alignCamera,fitBook,panUnit,placeBook,tableZ,zoomView} from '../src/editor/bound/framing'
+import {alignCamera,fitBook,orientBook,panUnit,placeBook,tableZ,zoomView} from '../src/editor/bound/framing'
 
 const cases:Partial<BookConfig>[]=[
   {},{width:250,height:120,pageCount:40},
@@ -26,7 +26,7 @@ describe('default camera and toolbar clearance',()=>{
   it('keeps a dragged point on the actual mesh under the horizontal pointer path in both directions',()=>{
     const view=views[0],pivot=new Object3D(),v=new Vector3()
     const blocks=blockRows.map(n=>makeBlock(n))
-    pivot.rotation.set(-8*Math.PI/180,0,0,'YXZ')
+    orientBook(pivot.rotation,defaults,1)
     const rotation=new Matrix4().makeRotationFromEuler(pivot.rotation)
     const project=(x:number,y:number,z:number)=>
       v.set(x,y,z).applyMatrix4(pivot.matrixWorld).project(view.camera).x*view.width/2
@@ -94,7 +94,7 @@ describe('default camera and toolbar clearance',()=>{
     const c={...defaults,width:250,height:120,thickness:8,pageCount:40,pageCorner:1,pageCurl:1}
     const viewport={width:900,height:760,side:423,above:320,below:278}
     const motion=new LeafMotion(c.pageCount,11,0),blocks=blockRows.map(n=>makeBlock(n))
-    const pivot=new Matrix4(),rad=Math.PI/180
+    const pivot=new Matrix4()
     const path:number[]=[]
     motion.sync(c.pageCount,11,180,c.pageDuration)
     for(let i=0;i<=100;i++){
@@ -105,9 +105,7 @@ describe('default camera and toolbar clearance',()=>{
         block.update(section,s)
         return block.position
       })
-      const f=smooth(motion.opening)
-      pivot.makeRotationFromEuler(new Euler(
-        (c.pitch+4-24*f)*rad,(c.yaw+58-30*f)*rad,(1-f)*3*rad,'YXZ'))
+      pivot.makeRotationFromEuler(orientBook(new Euler(),c,motion.opening))
       path.push(fitBook(section,viewport,pivot,true,surfaces).x*viewport.height/28.5)
     }
     expect(path.at(-1)!-path[0]).toBeGreaterThan(350)
@@ -162,9 +160,7 @@ describe('default camera and toolbar clearance',()=>{
           block.update(b,s)
           return block.position
         })
-        const f=smooth(m.opening),rad=Math.PI/180
-        const pivot=new Matrix4().makeRotationFromEuler(new Euler(
-          (c.pitch+4-24*f)*rad,(c.yaw+58-30*f)*rad,(1-f)*3*rad,'YXZ'))
+        const pivot=new Matrix4().makeRotationFromEuler(orientBook(new Euler(),c,m.opening))
         for(const viewport of views){
           const {width,height,camera,above,below}=viewport
           const fit=fitBook(b,viewport,pivot,true,surfaces)

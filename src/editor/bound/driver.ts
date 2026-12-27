@@ -1,6 +1,6 @@
 import {installReceiver} from './receiver'
 import {installInput,type Host} from './input'
-import {alignCamera,fitBook,measureViewport,placeBook,tableZ,zoomView} from './framing'
+import {alignCamera,fitBook,measureViewport,orientBook,placeBook,tableZ,zoomView} from './framing'
 import type * as T from 'three'
 import type {BookConfig} from '../../core/schema'
 import {bindingSection,smooth} from '../../core/bound/section'
@@ -13,7 +13,6 @@ import {MotionResolution} from './resolution'
 import type {Kit,Store} from './runtime'
 
 type Events={onRead:(read:boolean)=>void,onTurn:(index:number)=>void,onReady:()=>void,onSettle:(index:number)=>void,onFailure:(message:string)=>void}
-const rad=Math.PI/180
 const views:Record<string,[number,number]>={front:[0,0],back:[0,Math.PI],side:[0,-Math.PI/2],spine:[0,Math.PI/2],top:[Math.PI/2,0]}
 
 export class StudioDriver{
@@ -210,9 +209,8 @@ export class StudioDriver{
     }
     for(const {light,intensity} of this.lights)light.intensity=intensity*this.c.light/3
     const {view,pose,orbit}=this.host.studioTransform()
-    const c=this.c,o=this.motion.opening,f=smooth(o),fixed=views[view]
-    this.pivot.rotation.set((fixed?.[0]??(c.pitch+4-24*f)*rad)+pose.x,
-      (fixed?.[1]??(c.yaw+58-30*f)*rad)+pose.y,fixed?0:(1-f)*3*rad,'YXZ')
+    const fixed=views[view]
+    orientBook(this.pivot.rotation,this.c,this.motion.opening,pose,fixed)
     const viewport=this.viewport
     alignCamera(camera,viewport.width,viewport.height,pose.zoom)
     this.pivot.scale.setScalar(1)

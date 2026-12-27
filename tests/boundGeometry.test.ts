@@ -6,7 +6,7 @@ import {defaults,type BookConfig} from '../src/core/schema'
 import {LeafMotion} from '../src/core/bound/motion'
 import {makeJacket} from '../src/core/bound/jacket'
 import {blockRows,blockSlot,makeBlock} from '../src/core/bound/block'
-import {bindingSection,arcLength,COLUMNS,layerDepth,traceSheet} from '../src/core/bound/section'
+import {bindingSection,arcLength,COLUMNS,hingePoint,layerDepth,traceSheet} from '../src/core/bound/section'
 import {scanMeshContacts} from '../src/core/meshContacts'
 import {containmentProbe,selfContactProbe,weldedTopology} from '../src/core/solidContacts'
 
@@ -183,6 +183,31 @@ describe('embedded binding solids',()=>{
       }
     }
   },20000)
+  it('crowns the exposed faces near the gutter and returns both edges to the board plane',()=>{
+    const motion=new LeafMotion(defaults.pageCount,3,180)
+    const b=bindingSection(defaults,1,motion.split)
+    for(const span of motion.spans(defaults.pageCoupling)){
+      const edge=span.progress?span.hi:span.lo
+      const angle=b.aperture*span.progress-b.back,base=angle+b.tilt
+      const depth=layerDepth(b,span,edge),arc=arcLength(b,angle,depth)
+      const origin={x:0,z:0}
+      hingePoint(b,angle,depth,1,origin)
+      const trace=traceSheet(b,span,edge,0,new Float64Array(COLUMNS*3))
+      let peak=0,at=0,rise=0
+      for(let i=0;i<trace.length;i+=3){
+        const s=trace[i+2]*b.length
+        if(s<arc)continue
+        rise=((trace[i+1]-origin.z)*Math.cos(base)-(trace[i]-origin.x)*Math.sin(base))*(span.progress?-1:1)
+        if(rise>peak){peak=rise;at=(s-arc)/(b.length-arc)}
+      }
+      expect(peak).toBeGreaterThan(.5)
+      expect(peak).toBeLessThan(1.1)
+      expect(at).toBeGreaterThan(.25)
+      expect(at).toBeLessThan(.4)
+      expect(Math.abs(rise)).toBeLessThan(.01)
+    }
+  })
+
   it('keeps the cut-edge winding at the hinge on thin landscape stock',()=>{
     const block=makeBlock(13)
     for(const count of [12,40])for(const size of [8,9.45,12])for(const board of [.8,2.49,3]){
@@ -294,4 +319,24 @@ if(import.meta.env.MODE==='stress'){
       console.log({start,interMeshCandidates:pairs})
     },90000)
   }
+  it('keeps both cut edges wound across a second seed of 100,000 poses',async()=>{
+    seed=92467
+    const blocks=blockRows.map(n=>makeBlock(n))
+    let edgeTriangles=0
+    for(let i=0;i<100000;i++){
+      if(i%1000===0)await new Promise(resolve=>setTimeout(resolve,0))
+      const {c,m,mode}=generate()
+      const b=bindingSection(c,m.opening,m.split)
+      const spans=m.spans(c.pageCoupling)
+      for(let j=0;j<spans.length;j++){
+        const slot=blockSlot(j,spans.length)
+        const block=blocks[slot]
+        block.update(b,spans[j])
+        try{edgeOrientation(block,blockRows[slot])}
+        catch(error){console.error({i,j,mode,c,m});throw error}
+        edgeTriangles+=4*(COLUMNS-1)
+      }
+    }
+    console.log({poses:100000,edgeTriangles})
+  },180000)
 }
