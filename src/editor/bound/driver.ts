@@ -30,7 +30,7 @@ export class StudioDriver{
   private book:T.Group
   private blocks:ReturnType<typeof paperMesh>[]=[]
   private cache:PageCache
-  private floor?:T.Object3D
+  private floor?:T.Mesh<T.BufferGeometry,T.ShadowMaterial>
   private lights:{light:T.DirectionalLight,intensity:number}[]=[]
   private input?:ReturnType<typeof installInput>
   private viewport:ReturnType<typeof measureViewport>
@@ -142,8 +142,7 @@ export class StudioDriver{
       }
       const m=(obj as T.Mesh).material as T.ShadowMaterial
       if(m?.isShadowMaterial){
-        m.opacity=.21
-        this.floor=obj
+        this.floor=obj as T.Mesh<T.BufferGeometry,T.ShadowMaterial>
       }
     })
   }
@@ -211,12 +210,18 @@ export class StudioDriver{
       this.pivot.updateMatrix()
       const plane=this.floor.parent
       const angle=this.pivot.rotation
-      plane.rotation.set(fixed?0:Math.max(-.22,Math.min(.22,angle.x*.86)),
-        fixed?0:Math.max(-.39,Math.min(.39,angle.y*.72)),0,'YXZ')
+      plane.rotation.set(fixed?0:Math.max(-.32,Math.min(.32,angle.x*.95)),
+        fixed?0:Math.max(-.56,Math.min(.56,angle.y*.94)),0,'YXZ')
       plane.updateMatrix()
       const n=plane.matrix.elements,matrix=this.pivot.matrix.elements
       const axis=(j:number)=>n[8]*matrix[j]+n[9]*matrix[j+1]+n[10]*matrix[j+2]
       const x=axis(0),y=axis(4),z=axis(8)
+      // As a book turns edge-on its projected shadow on a screen-aligned
+      // floor can dwarf the actual cut edge. Fade just that receiver,
+      // leaving the moving sheet's own shadow on the book intact.
+      const face=Math.abs(matrix[10])/this.pivot.scale.x
+      this.floor.material.opacity=.185*smooth((face-.055)/.74)
+      this.floor.visible=this.floor.material.opacity>0
       let low=0
       const support=(obj:T.Object3D)=>{
         const pos=(obj as T.Mesh).geometry.attributes.position.array
@@ -227,7 +232,7 @@ export class StudioDriver{
       support(this.cover.root.children[0])
       for(const block of this.blocks)if(block.mesh.visible)support(block.mesh)
       const {x:px,y:py}=this.pivot.position
-      plane.position.set(px,py,tableZ+(low-.78)/n[10])
+      plane.position.set(px,py,tableZ+(low-.55)/n[10])
     }
     this.resolution.apply(gl,time,dt,this.motion.travelling)
     gl.render(scene,camera)

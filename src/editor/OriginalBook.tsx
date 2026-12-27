@@ -65,7 +65,7 @@ async function atlas(config:BookConfig){
     ctx.drawImage(texture.image,...rect)
     texture.dispose()
     if(!src){
-      const lettering=cover(config,face,true)
+      const lettering=cover(config,face,'foil')
       mask.drawImage(lettering.image,...rect)
       lettering.dispose()
     }

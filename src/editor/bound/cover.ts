@@ -9,6 +9,17 @@ type Source=T.Mesh<T.BufferGeometry,T.ShaderMaterial>
 
 export function createCover(kit:Kit,model:T.Object3D){
   const {material}=model.getObjectByName('cover_1') as Source
+  // The original diffuse base bakes the source model's hinge shadows
+  // and tiny trim details into its atlas. Those marks do not line up
+  // with an adjustable jacket. Keep the weave bump and artwork, with
+  // a neutral overlay base. All shading now follows the live surface.
+  const tile=document.createElement('canvas')
+  tile.width=tile.height=2
+  const ctx=tile.getContext('2d')!
+  ctx.fillStyle='#808080'
+  ctx.fillRect(0,0,2,2)
+  const neutral=new kit.CanvasTexture(tile)
+  material.uniforms.diffuseMapBase.value=neutral
   const lining=new kit.MeshPhongMaterial({color:0xffffff,specular:0x090807})
   const root=new kit.Group()
   const data=makeJacket(kit)
@@ -40,9 +51,9 @@ export function createCover(kit:Kit,model:T.Object3D){
     const u=material.uniforms
     if(u.uSpineUvScale)u.uSpineUvScale.value=1
     if(u.bumpScaleBase)u.bumpScaleBase.value=c.finish==='gloss'?.008:c.finish==='matte'?.025:.045
-    if(u.foilOpacity)u.foilOpacity.value=c.finish==='gloss'?1.35:.45
-    if(u.shininess)u.shininess.value=8.2*(1.68-c.roughness)*(c.finish==='gloss'?3:1)
-    if(u.reflectiveness)u.reflectiveness.value=(1-c.roughness)*(c.finish==='gloss'?2:c.finish==='matte'?.45:1.09)
+    if(u.foilOpacity)u.foilOpacity.value=c.finish==='gloss'?.16:c.finish==='cloth'?.1:.018
+    if(u.shininess)u.shininess.value=8.2*(1.68-c.roughness)*(c.finish==='gloss'?4:1)
+    if(u.reflectiveness)u.reflectiveness.value=(1-c.roughness)*(c.finish==='gloss'?.17:c.finish==='matte'?.035:.34)
   }
-  return {root,apply,dispose(){geo.dispose();lining.dispose()},material}
+  return {root,apply,dispose(){geo.dispose();lining.dispose();neutral.dispose()},material}
 }

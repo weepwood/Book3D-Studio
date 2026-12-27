@@ -1,4 +1,4 @@
-import {drawOrnament,titleLayout} from './coverLayout'
+import {coverType,drawOrnament} from './coverLayout'
 import {applyFinish,stockMap} from './coverFinish'
 import * as T from 'three'
 import type { BookConfig } from './schema'
@@ -28,23 +28,29 @@ function canvas(w:number,h:number) {
   const ctx=el.getContext('2d'); if(!ctx) throw new Error('Canvas unavailable')
   return {el,ctx}
 }
-export function cover(c:BookConfig,face:'cover'|'back'|'spine'='cover',plate=false,onError?:()=>void) {
+export function cover(c:BookConfig,face:'cover'|'back'|'spine'='cover',plate:boolean|'foil'=false,onError?:()=>void) {
   const width=face==='spine'?Math.max(64,Math.round(1024*c.thickness/c.height)):1024
   const {el,ctx}=canvas(width,face==='spine'?1024:Math.round(1024*c.height/c.width))
   ctx.fillStyle=plate?'#00ff00':c.coverColor;ctx.fillRect(0,0,el.width,el.height)
-  const pigment=plate?'#0080ff':c.inkColor
+  // The embedded shader reads foil coverage from red. Legacy reads the
+  // green and blue channels as roughness and metalness, respectively.
+  const pigment=plate==='foil'?'#ff80ff':plate?'#0080ff':c.inkColor
   if(face==='cover'){
-  const s=el.width/768
-  ctx.strokeStyle=pigment;ctx.lineWidth=2;ctx.strokeRect(42*s,42*s,el.width-84*s,el.height-84*s)
-  ctx.fillStyle=pigment;ctx.textAlign='center'
-  ctx.font=(21*s)+'px sans-serif';ctx.fillText(c.subtitle,el.width/2,el.height*.18,el.width-130*s)
-  ctx.font='bold '+(78*s)+'px Georgia, serif'
-  const {lines,step}=titleLayout(c.title,el.width-140*s,el.height,text=>ctx.measureText(text).width)
-  ctx.font='bold '+(step*78/85)+'px Georgia, serif'
-  const center=el.height*(c.ornament ? .375 : .46)
-  lines.forEach((text,i)=>ctx.fillText(text,el.width/2,center+(i-(lines.length-1)/2)*step,el.width-140*s))
-  if(c.ornament && !c.coverImage)drawOrnament(ctx,el.width,el.height)
-  ctx.font=(20*s)+'px sans-serif';ctx.fillText(c.author,el.width/2,el.height*.84,el.width-130*s)
+    const {width:w,height:h}=el
+    const family=(size:number)=>'bold '+size+'px Georgia, serif'
+    let measured=0
+    const type=coverType(c.title,w,h,c.ornament,(size,line)=>{
+      if(measured!==size){ctx.font=family(size);measured=size}
+      return ctx.measureText(line).width
+    })
+    const inset=42*type.unit
+    ctx.strokeStyle=pigment;ctx.lineWidth=2;ctx.strokeRect(inset,inset,w-2*inset,h-2*inset)
+    ctx.fillStyle=pigment;ctx.textAlign='center';ctx.textBaseline='middle'
+    ctx.font=(21*type.unit)+'px sans-serif';ctx.fillText(c.subtitle,w/2,h*.17,type.width)
+    ctx.font=family(type.font)
+    type.lines.forEach((text,i)=>ctx.fillText(text,w/2,type.first+i*type.step,type.width))
+    if(c.ornament && !c.coverImage)drawOrnament(ctx,w,h)
+    ctx.font=(20*type.unit)+'px sans-serif';ctx.fillText(c.author,w/2,h*.84,type.width)
   }else{ctx.fillStyle=pigment;ctx.textAlign='center';ctx.textBaseline='middle';if(face==='spine'){ctx.translate(el.width/2,el.height/2);ctx.rotate(-Math.PI/2);ctx.font='bold '+Math.min(56,el.width*.62)+'px Georgia';ctx.fillText(c.spineText||c.title,0,0,el.height*.85);ctx.setTransform(1,0,0,1,0,0)}else{ctx.font='38px Georgia';ctx.fillText(c.backText,el.width/2,el.height*.5,el.width*.86)}}
   const map=texture(el)
   if(plate){map.colorSpace=T.NoColorSpace;return map}
