@@ -186,7 +186,7 @@ export class StudioDriver{
       if(!this.cover){this.request();return}
     }
     const dt=this.clock?Math.max(0,time-this.clock)*.001:0
-    this.motion.stepFrame(dt,this.c.pageDuration)
+    this.motion.stepFrame(dt,this.c.pageDuration,this.resolution.constrained)
     this.clock=this.motion.busy?time:0
     const b=bindingSection(this.c,this.motion.opening,this.motion.split)
     if(this.dirty||dt||this.motion.busy){

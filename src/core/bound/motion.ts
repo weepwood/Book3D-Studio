@@ -167,9 +167,18 @@ export class LeafMotion {
   // A stalled event loop should not carry a fast turn from the table to
   // the other side in one frame. Keep normal cadence at 30 Hz and above,
   // with at least six steps for longer, uninterrupted automatic turns.
-  stepFrame(elapsed:number,duration:number){
-    const seconds=this.turn?.travel?.seconds??this.lid?.seconds??duration
-    const limit=Math.min(1/12,Math.max(1/30,seconds/6))
+  stepFrame(elapsed:number,duration:number,congested=false){
+    const curve=this.turn?.travel??this.lid
+    const seconds=curve?.seconds??duration
+    // After sustained stalls allow the motion to catch up. Keep a tighter
+    // bound on braking curves and on the first isolated long frame.
+    const cap=congested&&!curve?.speed?1/6:1/12
+    let limit=Math.min(cap,Math.max(1/30,seconds/6))
+    if(this.lid&&!this.turn&&this.lid.end===1&&this.target!==this.settled){
+      // tick carries the end of the cover sweep into the queued page.
+      // That page may have a much shorter duration than the cover.
+      limit=Math.min(limit,this.lid.seconds-this.lid.elapsed+duration/6)
+    }
     this.tick(Math.min(elapsed,limit),duration)
   }
   tick(dt:number,duration:number){

@@ -49,6 +49,31 @@ describe('embedded reading motion',()=>{
     }
   })
 
+  it('catches up during sustained stalls without losing the midway pose or skipping queued pages',()=>{
+    for(const duration of [.3,.85,1.6,2]){
+      const m=new LeafMotion(40,0,180)
+      m.sync(40,1,180,duration)
+      let n=0,mid=0
+      while(m.busy&&n++<20){
+        const before=m.split
+        m.stepFrame(.48,duration,true)
+        if(m.turn&&Math.abs(m.turn.p-.5)<.14)mid++
+        expect(m.split-before).toBeLessThan(.25)
+      }
+      expect(mid).toBeGreaterThan(0)
+      expect(n).toBeLessThanOrEqual(Math.max(6,Math.ceil(duration*6))+1)
+      expect(m.settled).toBe(1)
+    }
+    const m=new LeafMotion(40,0,0)
+    m.sync(40,0,180,.3)
+    m.tick(.81,.3)
+    m.sync(40,1,180,.3)
+    m.stepFrame(.5,.3,true)
+    expect(m.opening).toBe(1)
+    expect(m.turn?.p).toBeGreaterThan(0)
+    expect(m.turn?.p).toBeLessThan(.08)
+  })
+
   it('moves one contiguous packet with identical timing at different refresh rates',()=>{
     for(const hz of [12,30,60,120,144]){
       for(const duration of [.3,.85,2]){

@@ -29,9 +29,11 @@ describe('temporary motion resolution',()=>{
   it('uses one temporary buffer during a slow turn and restores DPR when held or settled',()=>{
     const {frame,writes,gl,budget}=screen()
     for(let i=0;i<8;i++)frame(.12)
+    expect(budget.constrained).toBe(true)
     expect(writes).toEqual([1.28])
     expect(budget.original(gl)).toBe(2)
     frame(.01,false)
+    expect(budget.constrained).toBe(false)
     expect(writes).toEqual([1.28,2])
     frame(7,false)
     frame(.01)

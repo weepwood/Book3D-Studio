@@ -12,6 +12,8 @@ export class MotionResolution {
 
   constructor(private size:Vector2){}
 
+  get constrained(){return this.scale<1}
+
   original(gl:WebGLRenderer){
     const current=gl.getPixelRatio()
     // A resize or a move between displays can replace our temporary DPR.
