@@ -1,7 +1,7 @@
 // Pose only the temporary Playwright reader. No pause/debug interface is
 // added to the public application. The regular PNG path renders every pose.
 import {openBrowser,url} from './studio-browser.mjs'
-import {mkdir,writeFile} from 'node:fs/promises'
+import {mkdir,readFile,writeFile} from 'node:fs/promises'
 
 const dir='test-results/studio-poses'
 const seams=process.argv.includes('--seams')
@@ -64,18 +64,10 @@ async function pose({mode,percent,direction}){
   if(Math.abs(opening-angle/180)>1e-6||
       (turning&&percent<100&&(progress===null||Math.abs(progress-percent/100)>1e-6))||
       settled!==c.pageIndex+Number(turning&&percent===100))throw Error('画面未到达指定姿态')
-  if(direction){
-    // Sample the central 88% of each joint. When the page counts differ,
-    // the shared paper roots can be far from the jacket centreline.
-    const image=await createImageBitmap(png)
-    const canvas=document.createElement('canvas')
-    const w=canvas.width=image.width,h=canvas.height=image.height
-    if(Math.max(w,h)!==1024)throw Error('导出尺寸异常')
-    const ctx=canvas.getContext('2d')
-    ctx.drawImage(image,0,0)
-    image.close()
-    const data=ctx.getImageData(0,0,w,h).data
-    if(data[3]!==0)throw Error('透明背景未生效')
+  // Project the central 88% of each joint into this capture's pixels.
+  // Keep the same reference lines on the visual frames as on the
+  // transparent probes, including close-ups and the two settled ends.
+  function bindingLines(w,h){
     const camera=driver.store.camera
     const project=point=>{
       point.project(camera)
@@ -92,7 +84,10 @@ async function pose({mode,percent,direction}){
     }
     const stacks=driver.blocks.map(b=>b.mesh).filter(m=>m.visible)
       .sort((a,b)=>a.userData.span.lo-b.userData.span.lo)
-    if(stacks.length<(turning?3:opening?2:1))throw Error('缺少应参与检查的纸叠')
+    // On a partial opening the front endpaper can separate from the
+    // following pages, so an open cover can expose a third block.
+    const minimum=turning&&percent<100?3:opening?2:1
+    if(stacks.length<minimum||stacks.length!==m.spans(c.pageCoupling).length)throw Error('异常纸叠数量')
     let gap=0
     for(let i=1;i<stacks.length;i++){
       if(stacks[i-1].userData.span.hi!==stacks[i].userData.span.lo)throw Error('装订边界不连续')
@@ -102,6 +97,21 @@ async function pose({mode,percent,direction}){
         return project(a.lerp(b,.5))
       }))
     }
+    if(!(gap<1e-6)||!lines.flat(2).every(Number.isFinite))throw Error('装订线投影或纸根间距异常')
+    return {lines,gap}
+  }
+  const image=await createImageBitmap(png)
+  const {width:w,height:h}=image
+  if(Math.max(w,h)!==(direction?1024:1600))throw Error('导出尺寸异常')
+  const {lines,gap}=bindingLines(w,h)
+  if(direction){
+    const canvas=document.createElement('canvas')
+    canvas.width=w;canvas.height=h
+    const ctx=canvas.getContext('2d')
+    ctx.drawImage(image,0,0)
+    image.close()
+    const data=ctx.getImageData(0,0,w,h).data
+    if(data[3]!==0)throw Error('透明背景未生效')
     const seen=new Set()
     let minAlpha=255
     for(const [a,b] of lines){
@@ -116,6 +126,7 @@ async function pose({mode,percent,direction}){
     }
     return {lines,gap,pixels:seen.size,minAlpha,opening,progress,settled}
   }
+  image.close()
   const src=await new Promise((resolve,reject)=>{
     const r=new FileReader()
     r.onload=()=>resolve(r.result)
@@ -124,7 +135,8 @@ async function pose({mode,percent,direction}){
   })
   const {zoom,x,y}=window.studioRemember()
   const {position,scale}=driver.pivot
-  return {src,opening,progress,settled,view,zoom,x,y,pose:{x:position.x,y:position.y,scale:scale.x}}
+  return {src,opening,progress,settled,view,zoom,x,y,pose:{x:position.x,y:position.y,scale:scale.x},
+    projection:{width:w,height:h,lines,gap}}
 }
 
 const browser=await openBrowser()
@@ -150,7 +162,7 @@ try{
       for(const check of checks){
         const result=await frame.evaluate(pose,check)
         const entry={id,...check,...result}
-        if(errors.length||result.minAlpha<240||!(result.gap<1e-6))throw Error(JSON.stringify({entry,errors}))
+        if(errors.length||result.minAlpha<240)throw Error(JSON.stringify({entry,errors}))
         frames.push(entry)
       }
       await page.close()
@@ -172,4 +184,14 @@ try{
   const file=dir+(seams?'/seams.json':'/poses.json')
   await writeFile(file,JSON.stringify({browser:browser.version(),viewport,samples,frames},null,2))
   console.log(file)
+  if(!seams){
+    // Inline the coordinates so the inspection page also works from file://.
+    // PNG captures stay separate and are loaded one row at a time.
+    const template=await readFile(new URL('./studio-inspector.html',import.meta.url),'utf8')
+    const captures=Object.fromEntries(frames.map(({file,projection})=>[file.slice(0,-4),{file,projection}]))
+    const html=template.replace('/*STUDIO_CAPTURES*/null',()=>JSON.stringify(captures))
+    if(html===template)throw Error('缺少定位帧数据插入点')
+    await writeFile(dir+'/index.html',html)
+    console.log(dir+'/index.html')
+  }
 }finally{await browser.close()}
