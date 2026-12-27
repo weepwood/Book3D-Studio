@@ -1,6 +1,6 @@
 import {describe,expect,it} from 'vitest'
 import {LeafMotion} from '../src/core/bound/motion'
-import {grabPath} from '../src/core/bound/grab'
+import {grabPath,gripWidth} from '../src/core/bound/grab'
 import {defaults} from '../src/core/schema'
 
 function invariant(m:LeafMotion){
@@ -220,6 +220,15 @@ describe('embedded reading motion',()=>{
     expect(m.spans(.45).at(-1)?.hi).toBe(4)
     m.sync(3,0,0,.85,true)
     expect([m.opening,m.busy,m.settled]).toEqual([0,false,0])
+  })
+  it('does not fling a sheet from a six-pixel tremor near the gutter',()=>{
+    for(const dir of [-1,1])for(const width of [280,390,900])for(const u of [0,.05,.2,.4]){
+      const m=new LeafMotion(12,3,180)
+      m.grab(dir,.75)
+      const path=grabPath(defaults,m,u,(x,y,z)=>width/36*x/(1-z/130),gripWidth(width))
+      m.scrub(path(-dir*6),4*dir)
+      expect(m.release(false,.85)).toBe(3)
+    }
   })
   it('maps pointer distance monotonically even when the lifted corner turns edge-on',()=>{
     const m=new LeafMotion(12,3,180)

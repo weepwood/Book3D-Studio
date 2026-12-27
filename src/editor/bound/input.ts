@@ -1,7 +1,7 @@
 import type * as T from 'three'
 import type {BookConfig} from '../../core/schema'
 import {READ_ANGLE} from '../../core/pages'
-import {grabPath} from '../../core/bound/grab'
+import {grabPath,gripWidth} from '../../core/bound/grab'
 import type {LeafMotion} from '../../core/bound/motion'
 import {smooth,type Span} from '../../core/bound/section'
 import {panUnit,zoomView} from './framing'
@@ -184,7 +184,7 @@ export function installInput(host:Host,kit:Kit,store:Store,book:T.Group,motion:L
     if(p.mode==='read'){
       if(!p.path){
         if(Math.abs(dx)<4||!motion.grab(p.hit.side,p.hit.grip))return
-        p.path=grabPath(config(),motion,p.hit.u,project,Math.min(180,host.innerWidth*.5),p.hit.contact)
+        p.path=grabPath(config(),motion,p.hit.u,project,gripWidth(host.innerWidth),p.hit.contact)
       }
       const progress=p.path(dx)
       const last=motion.turn!

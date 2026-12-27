@@ -3,7 +3,7 @@ import {describe,it,expect} from 'vitest'
 import {Euler,Matrix4,Object3D,PerspectiveCamera,Vector3} from 'three'
 import {defaults,type BookConfig} from '../src/core/schema'
 import {LeafMotion} from '../src/core/bound/motion'
-import {grabPath} from '../src/core/bound/grab'
+import {grabPath,gripWidth} from '../src/core/bound/grab'
 import {bindingSection,COLUMNS} from '../src/core/bound/section'
 import {blockRows,blockSlot,makeBlock} from '../src/core/bound/block'
 import {makeJacket} from '../src/core/bound/jacket'
@@ -24,16 +24,20 @@ const views=[[894,766],[490,766],[390,690],[320,580],[970,425],[1440,860],[590,8
 const divisions=import.meta.env.MODE==='sweep'?40:4
 describe('default camera and toolbar clearance',()=>{
   it('keeps a dragged point on the actual mesh under the horizontal pointer path in both directions',()=>{
-    const view=views[0],pivot=new Object3D(),v=new Vector3()
+    const pivot=new Object3D(),v=new Vector3()
     const blocks=blockRows.map(n=>makeBlock(n))
     orientBook(pivot.rotation,defaults,1)
     const rotation=new Matrix4().makeRotationFromEuler(pivot.rotation)
-    const project=(x:number,y:number,z:number)=>
-      v.set(x,y,z).applyMatrix4(pivot.matrixWorld).project(view.camera).x*view.width/2
-    for(const sample of [cases[0],cases[1],cases[5]])for(const dir of [-1,1])for(const row of [1,6,11]){
+    const probes=[
+      {view:views[0],col:COLUMNS-4},{view:views[0],col:COLUMNS-20},
+      {view:views[2],col:COLUMNS-18}
+    ]
+    for(const {view,col} of probes)for(const sample of [cases[0],cases[1],cases[5]])for(const dir of [-1,1])for(const row of [1,6,11]){
+      const project=(x:number,y:number,z:number)=>
+        v.set(x,y,z).applyMatrix4(pivot.matrixWorld).project(view.camera).x*view.width/2
       const c={...defaults,...sample}
       const m=new LeafMotion(c.pageCount,Math.floor(c.pageCount/4),180)
-      const col=COLUMNS-4,grip=row/6-1
+      const grip=row/6-1
       const locate=()=>{
         const b=bindingSection(c,1,m.split),spans=m.spans(c.pageCoupling)
         const surfaces=spans.map((span,i)=>{
@@ -51,11 +55,11 @@ describe('default camera and toolbar clearance',()=>{
       const initial=locate()
       const u=blocks[0].uv[2*col]
       m.grab(dir,grip)
-      const path=grabPath(c,m,u,project,180)
+      const path=grabPath(c,m,u,project,gripWidth(view.width))
       for(const x of [.15,.27,.36,.49,.62,.74,.86]){
         const dx=-dir*2*Math.abs(initial)*x
         m.scrub(path(dx),dir)
-        expect(Math.abs(locate()-initial-dx)).toBeLessThan(3)
+        expect(Math.abs(locate()-initial-dx),[view.width,col,c.thickness,dir,row,x].join('/')).toBeLessThan(3)
       }
     }
   })

@@ -1,6 +1,10 @@
 import type {LeafMotion} from './motion'
 import {bindingSection,COLUMNS,clamp01,traceSheet,type Dimensions} from './section'
 
+// Keep a usable swipe near the sewn edge where the projected path is tiny.
+// The screen-space bound is independent of which part of the sheet was hit.
+export function gripWidth(width:number){return Math.max(110,Math.min(180,width*.32))}
+
 // Project the grabbed material point through a sweep once per gesture.
 // Bound the inverse slope from both ends where the sheet turns edge-on.
 export function grabPath(c:Dimensions,motion:LeafMotion,materialU:number,
@@ -10,7 +14,7 @@ export function grabPath(c:Dimensions,motion:LeafMotion,materialU:number,
   // height from the corner that originally set its twist.
   const row=contact?.row??turn.grip,back=contact?.back??(turn.drag<0)
   const trace=new Float64Array(COLUMNS*3)
-  const u=Math.max(.5,materialU)
+  const u=clamp01(materialU)
   const segments=32
   const samples=Array.from({length:segments+1},(_,i)=>{
     const progress=i/segments
