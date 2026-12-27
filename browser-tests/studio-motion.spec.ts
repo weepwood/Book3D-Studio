@@ -58,6 +58,66 @@ test('连续慢帧只降低运动中的缓冲分辨率，导出和落页后恢�
   expect(errors).toEqual([])
 })
 
+test('延迟解码不闪白、不提前改页码，导出只等待当前跨页',async({page})=>{
+  await page.emulateMedia({reducedMotion:'reduce'})
+  const pages=await page.evaluate(()=>['#e51d14','#16c243','#173be2'].map(color=>{
+    const c=document.createElement('canvas')
+    c.width=160;c.height=240
+    const ctx=c.getContext('2d')!
+    ctx.fillStyle=color;ctx.fillRect(0,0,c.width,c.height)
+    return c.toDataURL()
+  }))
+  await page.addInitScript(slow=>{
+    if(top!==self)return
+    const decode=HTMLImageElement.prototype.decode
+    const gate=new Promise<void>(resolve=>window.addEventListener('let-page-render',()=>resolve(),{once:true}))
+    HTMLImageElement.prototype.decode=async function(){
+      if(this.src===slow)await gate
+      await decode.call(this)
+    }
+  },pages[2])
+  const {read,body,stable,count,errors}=await start(page,{opening:180,pageImages:pages,pageCount:3,pageBleed:0})
+  const inspect=()=>body.evaluate(async()=>{
+    const png=await (window as Studio).studioCapture(1,true,640)
+    const image=await createImageBitmap(png)
+    const canvas=document.createElement('canvas')
+    canvas.width=image.width;canvas.height=image.height
+    const ctx=canvas.getContext('2d')!
+    ctx.drawImage(image,0,0);image.close()
+    const sample=(u:number)=>{
+      const rgba=ctx.getImageData(Math.floor(u*canvas.width),Math.floor(canvas.height/2),1,1).data
+      const rgb=Array.from(rgba.slice(0,3))
+      if(rgba[3]!==255)return 'empty'
+      if(Math.max(...rgb)-Math.min(...rgb)<70)return 'paper'
+      return ['red','green','blue'][rgb.indexOf(Math.max(...rgb))]
+    }
+    return [sample(.29),sample(.71)]
+  })
+  await stable(0)
+  await body.press('ArrowRight')
+  await expect.poll(read).toMatchObject({target:1})
+  await expect(count).toHaveText('1 / 3 · 翻页中')
+  expect((await read()).settled).toBe(0)
+  expect((await read()).idle).toBe(false)
+  await body.press('Home')
+  await stable(0)
+  expect(await inspect()).toEqual(['paper','red'])
+  await body.press('ArrowRight')
+  await expect.poll(read).toMatchObject({target:1,idle:false})
+  const saved=inspect()
+  await page.evaluate(()=>window.dispatchEvent(new Event('let-page-render')))
+  expect(await saved).toEqual(['green','blue'])
+  await stable(1)
+  await expect(count).toHaveText('2–3 / 3')
+  await body.press('End')
+  await stable(2)
+  expect(await inspect()).toEqual(['paper','paper'])
+  await body.press('ArrowLeft')
+  await stable(1)
+  expect(await inspect()).toEqual(['green','blue'])
+  expect(errors).toEqual([])
+})
+
 test('抓住书角、拖回、失焦取消与落页使用同一页码',async({page})=>{
   const {read,stable,count,xy,body,errors}=await start(page,{opening:180})
   const mouse=page.mouse

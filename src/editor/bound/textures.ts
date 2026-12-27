@@ -1,10 +1,11 @@
 import {RepeatWrapping,type CanvasTexture} from 'three'
 import type {BookConfig} from '../../core/schema'
+import type {Span} from '../../core/bound/section'
 import {paperGrainPattern,printSample} from '../../core/pageArt'
 import {pageArtBox} from '../../core/binding'
 import type {Kit} from './runtime'
 
-type Page={texture:CanvasTexture,pending?:Promise<void>,failed?:boolean}
+type Page={texture:CanvasTexture,loading?:boolean,failed?:boolean}
 
 function canvas(w:number,h:number){
   const surface=document.createElement('canvas')
@@ -55,6 +56,8 @@ function cutPaper(color:string){
 
 export class PageCache {
   private entries=new Map<number,Page>()
+  private visible=new Set<number>()
+  private decoding=new Map<string,Promise<HTMLImageElement|undefined>>()
   private config:BookConfig
   private edge?:CanvasTexture
   private sizeTimer?:number
@@ -92,6 +95,37 @@ export class PageCache {
     texture.colorSpace=this.kit.SRGBColorSpace
     texture.anisotropy=4
     return texture
+  }
+  private image(src?:string){
+    if(!src)return
+    const found=this.decoding.get(src)
+    if(found)return found
+    // Both faces may request the same source for bleed-through.
+    const job=decode(src).finally(()=>{
+      if(this.decoding.get(src)===job)this.decoding.delete(src)
+    })
+    this.decoding.set(src,job)
+    return job
+  }
+  // Resolve the entire next spread before replacing any material or
+  // presenting its page number. Background warming never blocks a capture.
+  prepare(spans:Span[]){
+    clearTimeout(this.warmTimer)
+    if(!this.config.pageImages.length)return true
+    this.visible.clear()
+    for(const span of spans){
+      for(const index of [span.lo*2-2,span.hi*2-3]){
+        this.visible.add(index>=0&&index<this.config.pageCount?index:-1)
+      }
+    }
+    let ready=true
+    for(const index of this.visible){
+      if(!this.entries.has(index))this.face(index)
+      const p=this.entries.get(index)!
+      if(p.failed)throw Error('内页贴图加载失败')
+      if(p.loading)ready=false
+    }
+    return ready
   }
   edges(){
     if(!this.edge){
@@ -131,15 +165,17 @@ export class PageCache {
       }
       const front=c.pageImages[index],back=bleed?c.pageImages[other]:undefined
       if(front||back){
-        entry.pending=Promise.all([decode(front),decode(back)]).then(([a,b])=>{
-          if(this.entries.get(index)!==entry)return
+        entry.loading=true
+        Promise.all([this.image(front),this.image(back)]).then(([a,b])=>{
           paint(a,b)
-          this.refresh()
-        }).catch(()=>{entry.failed=true})
+        }).catch(()=>{entry.failed=true}).finally(()=>{
+          entry.loading=false
+          if(this.entries.get(index)===entry&&this.visible.has(index))this.refresh()
+        })
       }else paint()
     }
     if(this.entries.size>9){
-      const first=this.entries.keys().next().value!
+      const first=Array.from(this.entries.keys()).find(n=>!this.visible.has(n))!
       this.entries.get(first)!.texture.dispose()
       this.entries.delete(first)
     }
@@ -153,15 +189,13 @@ export class PageCache {
       }
     },48)
   }
-  async ready(){
-    await Promise.all(Array.from(this.entries.values(),p=>p.pending))
-    if([...this.entries.values()].some(p=>p.failed))throw Error('内页贴图加载失败')
-  }
   clear(){
     clearTimeout(this.warmTimer);clearTimeout(this.sizeTimer)
     this.pending=undefined
     this.entries.forEach(p=>p.texture.dispose())
     this.entries.clear()
+    this.visible.clear()
+    this.decoding.clear()
     this.edge?.dispose()
     this.edge=undefined
   }

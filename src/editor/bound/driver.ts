@@ -39,6 +39,7 @@ export class StudioDriver{
   private progress={current:0}
   private dirty=true
   private reduced:MediaQueryList
+  private afterDraw=new Set<(error?:Error)=>void>()
 
   constructor(private host:Host,private kit:Kit,private c:BookConfig,private events:Events){
     this.viewport=measureViewport(host)
@@ -73,6 +74,7 @@ export class StudioDriver{
     event.preventDefault()
     this.lost=true;this.ready=false
     this.input?.cancel()
+    this.finishCaptures(Error('图形环境已中断'))
     this.events.onFailure('图形环境已中断，正在等待恢复')
   }
   private contextRestored=()=>{
@@ -150,7 +152,10 @@ export class StudioDriver{
     if(this.stopped||!this.store||this.lost||this.host.document.hidden)return
     try{this.draw(time,this.store)}
     catch(error){
-      this.events.onFailure('3D 预览中断')
+      this.ready=false
+      const message=error instanceof Error&&error.message==='内页贴图加载失败'?error.message:'3D 预览中断'
+      this.finishCaptures(Error(message))
+      this.events.onFailure(message)
       console.error(error)
     }
   }
@@ -168,11 +173,17 @@ export class StudioDriver{
     const dt=this.clock?Math.min(.22,Math.max(0,time-this.clock)*.001):0
     this.motion.tick(dt,this.c.pageDuration)
     this.clock=this.motion.busy?time:0
-    this.progress.current=this.motion.opening
     const b=bindingSection(this.c,this.motion.opening,this.motion.split)
     if(this.dirty||dt||this.motion.busy){
-      this.cover.apply(b,this.c)
       const spans=this.motion.spans(this.c.pageCoupling)
+      if(!this.cache.prepare(spans)){
+        // Keep the last complete frame. Decoding will wake the driver,
+        // with a fresh animation clock so it cannot skip the whole turn.
+        this.dirty=true
+        this.clock=0
+        return
+      }
+      this.cover.apply(b,this.c)
       for(const block of this.blocks)block.mesh.visible=false
       spans.forEach((span,i)=>{
         this.blocks[blockSlot(i,spans.length)].apply(b,span,this.cache)
@@ -220,11 +231,13 @@ export class StudioDriver{
     }
     this.resolution.apply(gl,time,dt,this.motion.travelling)
     gl.render(scene,camera)
+    this.progress.current=this.motion.opening
     if(this.visibleIndex!==this.motion.settled){
       this.visibleIndex=this.motion.settled
       this.events.onSettle(this.visibleIndex)
     }
     if(!this.ready){this.ready=true;this.events.onReady()}
+    this.finishCaptures()
     if(this.motion.busy)this.request()
   }
   // Read on demand by the Studio regression harness. No sampling or GPU
@@ -233,7 +246,7 @@ export class StudioDriver{
     const {motion,store}=this
     const info=store?.gl.info
     return {
-      opening:motion.opening,settled:motion.settled,target:motion.target,
+      opening:this.progress.current,settled:this.visibleIndex,target:motion.target,
       held:!!motion.turn?.held,progress:motion.turn?.p??null,
       idle:!this.animation&&!motion.busy&&!this.dirty,
       leaves:motion.leaves,width:this.c.width,frame:info?.render.frame??0,
@@ -241,19 +254,32 @@ export class StudioDriver{
       textures:info?.memory.textures??0,geometries:info?.memory.geometries??0
     }
   }
+  private finishCaptures(error?:Error){
+    for(const done of this.afterDraw)done(error)
+  }
   async prepareExport(){
     if(this.stopped||this.lost||!this.ready)throw Error('请先恢复 3D 预览')
     if(this.cache.flush())this.dirty=true
-    if(this.dirty&&!this.host.document.hidden){
-      this.request()
-      await new Promise<void>(resolve=>this.host.requestAnimationFrame(()=>resolve()))
+    if(this.dirty||this.animation){
+      if(this.host.document.hidden)throw Error('请返回工作台后导出')
+      await new Promise<void>((resolve,reject)=>{
+        const finish=(error?:Error)=>{
+          clearTimeout(timeout)
+          this.afterDraw.delete(finish)
+          if(error)reject(error)
+          else resolve()
+        }
+        const timeout=setTimeout(()=>finish(Error('内页或画面更新超时')),15000)
+        this.afterDraw.add(finish)
+        this.request()
+      })
     }
-    await this.cache.ready()
     if(this.stopped)throw Error('项目已切换，已取消导出')
     return this.resolution.original(this.store!.gl)
   }
   dispose(){
     this.stopped=true
+    this.finishCaptures(Error('项目已切换，已取消导出'))
     if(this.animation)this.host.cancelAnimationFrame(this.animation)
     this.host.removeEventListener('resize',this.resize)
     this.observer?.disconnect()
