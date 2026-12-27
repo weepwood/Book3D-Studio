@@ -22,6 +22,32 @@ const views=[[894,766],[490,766],[390,690],[320,580],[970,425],[1440,860],[590,8
 })
 const divisions=import.meta.env.MODE==='sweep'?40:4
 describe('default camera and toolbar clearance',()=>{
+  it('tracks the spine smoothly as the front cover passes it on a wide book',()=>{
+    const c={...defaults,width:250,height:120,thickness:8,pageCount:40,pageCorner:1,pageCurl:1}
+    const viewport={width:900,height:760,side:423,above:320,below:278}
+    const motion=new LeafMotion(c.pageCount,11,0),blocks=blockRows.map(n=>makeBlock(n))
+    const pivot=new Matrix4(),rad=Math.PI/180
+    const path:number[]=[]
+    motion.sync(c.pageCount,11,180,c.pageDuration)
+    for(let i=0;i<=100;i++){
+      if(i)motion.tick(.82/100,c.pageDuration)
+      const section=bindingSection(c,motion.opening,motion.split)
+      const surfaces=motion.spans(c.pageCoupling).map((s,j,spans)=>{
+        const block=blocks[blockSlot(j,spans.length)]
+        block.update(section,s)
+        return block.position
+      })
+      const f=smooth(motion.opening)
+      pivot.makeRotationFromEuler(new Euler(
+        (c.pitch+4-24*f)*rad,(c.yaw+58-30*f)*rad,(1-f)*3*rad,'YXZ'))
+      path.push(fitBook(section,viewport,pivot,true,surfaces).x*viewport.height/28.5)
+    }
+    expect(path.at(-1)!-path[0]).toBeGreaterThan(350)
+    const steps=path.slice(1).map((x,i)=>x-path[i])
+    const changes=steps.slice(1).map((x,i)=>Math.abs(x-steps[i]))
+    expect(Math.max(...changes)).toBeLessThan(3)
+  })
+
   it('zooms at the lens without pushing an edge-on jacket past either clipping plane',()=>{
     const camera=new PerspectiveCamera(),pivot=new Object3D(),v=new Vector3()
     const jacket=makeJacket()

@@ -36,6 +36,16 @@ export function measureViewport(host:Window){
 }
 type Viewport=ReturnType<typeof measureViewport>
 
+// Above both arguments, tangent to max at the ends of the blend. When
+// two bounds exchange roles (e.g. the front board crosses the spine)
+// framing can start moving early without ever clipping the book.
+function envelope(a:number,b:number,radius:number){
+  const d=radius-Math.abs(a-b)
+  return Math.max(a,b)+(d>0?d*d/(4*radius):0)
+}
+const bounds=()=>({left:Infinity,right:-Infinity,bottom:Infinity,top:-Infinity})
+type Bounds=ReturnType<typeof bounds>
+
 // Solve the four perspective frustum inequalities for scale and translation
 // together. A fixed envelope for the upright sheet prevents zooming back and
 // forth on every page turn. The user may still zoom/pan out of this frame.
@@ -43,40 +53,57 @@ export function fitBook(b:Section,extents:Viewport,matrix:T.Matrix4,reading:bool
   const {side,above,below,height}=extents
   const lens=distance*height/worldHeight
   const r=matrix.elements
-  let left=Infinity,right=-Infinity,bottom=Infinity,top=-Infinity,depth=0
+  const frame=bounds()
+  let depth=0
+  const merge=(other:Bounds,x:number,y:number)=>{
+    frame.left=-envelope(-frame.left,-other.left,x)
+    frame.right=envelope(frame.right,other.right,x)
+    frame.bottom=-envelope(-frame.bottom,-other.bottom,y)
+    frame.top=envelope(frame.top,other.top,y)
+  }
   // Both height endpoints are affine in the transformed Y coordinate.
   // Their support values are constant across all XZ samples in this pose.
   const half=b.height/2,dy=r[6]/lens
   const leftPad=half*Math.abs(r[4]-side*dy),rightPad=half*Math.abs(r[4]+side*dy)
   const lowerPad=half*Math.abs(r[5]-below*dy),upperPad=half*Math.abs(r[5]+above*dy)
-  const edge=(x:number,z:number)=>{
+  const edge=(box:Bounds,x:number,z:number)=>{
     const px=x*r[0]+z*r[8],py=x*r[1]+z*r[9],pz=(x*r[2]+z*r[10])/lens
-    left=Math.min(left,px-side*pz-leftPad)
-    right=Math.max(right,px+side*pz+rightPad)
-    bottom=Math.min(bottom,py-below*pz-lowerPad)
-    top=Math.max(top,py+above*pz+upperPad)
+    box.left=Math.min(box.left,px-side*pz-leftPad)
+    box.right=Math.max(box.right,px+side*pz+rightPad)
+    box.bottom=Math.min(box.bottom,py-below*pz-lowerPad)
+    box.top=Math.max(box.top,py+above*pz+upperPad)
     depth=Math.max(depth,Math.abs(pz))
   }
-  const p={x:0,z:0}
+  // Keep the exact closed and reading compositions. Use a wider blend
+  // across the spine than vertically, where the book moves much less.
+  const radius=4*b.opening*(1-b.opening)*b.width
+  const p={x:0,z:0},spine=bounds(),frontEdge=bounds()
   for(const front of [false,true]){
-    const depth=(front?1:-1)*(b.halfCore+b.board)
-    for(const u of [-b.board*.64,0,b.hinge*.5,b.hinge,b.width]){
-      boardPoint(b,front,u,depth,p)
-      edge(p.x,p.z)
+    const d=(front?1:-1)*(b.halfCore+b.board)
+    for(const u of [-b.board*.64,0,b.hinge*.5,b.hinge]){
+      boardPoint(b,front,u,d,p)
+      edge(spine,p.x,p.z)
     }
+    boardPoint(b,front,b.width,d,p)
+    edge(front?frontEdge:frame,p.x,p.z)
   }
+  merge(frontEdge,radius/3,radius*.1)
+  merge(spine,radius*.75,radius*.1)
   // During partial openings the lagging paper packet can project past
   // both boards. Include the actual section, including its leading corner.
   for(const pos of surfaces){
-    for(let k=0;k<pos.length;k+=3)edge(pos[k],pos[k+2])
+    for(let k=0;k<pos.length;k+=3)edge(frame,pos[k],pos[k+2])
   }
-  const reserve=smooth((b.aperture/Math.PI-.47)/.53)
-  if(reading&&reserve>0){
-    edge(0,(b.width+b.halfCore)*reserve)
+  if(reading){
+    const upright=bounds()
+    const reserve=smooth((b.aperture/Math.PI-.47)/.53)
+    edge(upright,0,(b.width+b.halfCore)*reserve)
+    merge(upright,radius*.1,radius*.14)
   }
   // Tall books viewed straight down their spine can fill only a sliver
   // of an ultrawide viewport. Keep even that pose in front of the lens.
-  const scale=distance/lens*Math.min(2*side/(right-left),(above+below)/(top-bottom),
-    .68/(depth+half*Math.abs(dy)))
+  const {left,right,top,bottom}=frame
+  const span=envelope((right-left)/(2*side),(top-bottom)/(above+below),radius*.4/height)
+  const scale=distance/lens/Math.max(span,(depth+half*Math.abs(dy))/.68)
   return {scale,x:-(left+right)*scale/2,y:(above-below)*distance/(2*lens)-(bottom+top)*scale/2}
 }

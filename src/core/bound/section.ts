@@ -27,15 +27,16 @@ export function bindingSection(c:Dimensions,opening:number,split:number){
   const length=width-c.pageInset*.1
   const pageHeight=height-c.pageInset*.2
   const hinge=Math.max(board*3.6, Math.min(width*.115,1.21-.34*c.coverFlex))
-  const aperture=clamp01(opening)*(Math.PI+.085)
+  opening=clamp01(opening)
+  const aperture=opening*(Math.PI+.085)
   // A thin binding stays nearly flat. For a very thick short book the
   // spine rolls toward the heavier side so the inner layers still fit.
   const weight=clamp01(split/leaves)
   const balance=smooth((halfCore/length-.035)/.29)
   const back=aperture*(.5+(weight-.5)*(.18+.82*balance))
-  const tilt=back-(aperture-Math.PI*clamp01(opening))*.5
+  const tilt=back-(aperture-Math.PI*opening)*.5
   return {leaves,width,height,board,halfCore,stock,sheet,length,pageHeight,hinge,
-    aperture,back,tilt,cos:Math.cos(tilt),sin:Math.sin(tilt),curl:c.pageCurl,corner:c.pageCorner}
+    opening,aperture,back,tilt,cos:Math.cos(tilt),sin:Math.sin(tilt),curl:c.pageCurl,corner:c.pageCorner}
 }
 export type Section=ReturnType<typeof bindingSection>
 
