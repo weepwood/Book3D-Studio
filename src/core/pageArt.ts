@@ -6,13 +6,14 @@ export const passages=[
   ['03','Small experiments','Build a small thing. Observe what happens. Keep what works and change what does not. The next attempt begins with what the last one taught us.'],
   ['04','A slower rhythm','Some things reward patience. A page, a conversation, a careful observation: each makes time for a different kind of understanding.']
 ]
+export const grainSize=160
 let grainTile:HTMLCanvasElement|null=null
 // Deterministic paper fibre tile baked into the page texture. It gives the
 // page a tactile surface even without the per-pixel shader grain (lite mode)
 // and avoids shimmering between software/hardware renderers.
 export function paperGrainPattern(ctx:CanvasRenderingContext2D){
   if(!grainTile){
-    const size=160,el=document.createElement('canvas');el.width=el.height=size
+    const size=grainSize,el=document.createElement('canvas');el.width=el.height=size
     const g=el.getContext('2d')!,image=g.createImageData(size,size),data=image.data
     let seed=0x9e3779b9
     for(let i=0;i<size*size;i++){

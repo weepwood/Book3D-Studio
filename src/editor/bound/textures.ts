@@ -1,7 +1,8 @@
 import {RepeatWrapping,type CanvasTexture} from 'three'
 import type {BookConfig} from '../../core/schema'
 import type {Span} from '../../core/bound/section'
-import {paperGrainPattern,printSample} from '../../core/pageArt'
+import {grainSize,paperGrainPattern} from '../../core/pageArt'
+import {printSpecimen} from './specimen'
 import {pageArtBox} from '../../core/binding'
 import type {Kit} from './runtime'
 
@@ -18,7 +19,7 @@ function paintFace(ctx:CanvasRenderingContext2D,c:BookConfig,index:number,image?
   if(image){
     const box=pageArtBox(index,w,h,image.naturalWidth,image.naturalHeight,inset)
     ctx.drawImage(image,box.x,box.y,box.w,box.h)
-  }else printSample(ctx,c,index,Math.round(w*(inset-.075)))
+  }else printSpecimen(ctx,c,index,Math.round(w*(inset-.075)))
 }
 async function decode(source?:string){
   if(!source)return
@@ -69,7 +70,8 @@ export class PageCache {
   update(c:BookConfig){
     const old=this.config
     const changed=old.pageImages!==c.pageImages||old.pageCount!==c.pageCount||
-      old.paperColor!==c.paperColor||old.title!==c.title||old.pageBleed!==c.pageBleed
+      old.paperColor!==c.paperColor||old.title!==c.title||old.subtitle!==c.subtitle||
+      old.author!==c.author||old.ornament!==c.ornament||old.pageBleed!==c.pageBleed
     const resized=old.width!==c.width||old.height!==c.height||old.thickness!==c.thickness||old.boardThickness!==c.boardThickness||old.pageInset!==c.pageInset
     if(!changed&&resized){
       // Geometry follows the slider immediately. Reflow the text only
@@ -143,11 +145,17 @@ export class PageCache {
       return old.texture
     }
     const ratio=(c.width-c.pageInset)/(c.height-2*c.pageInset)
-    const surface=index===-1?canvas(256,256):canvas(Math.round(Math.min(1440,1440*ratio)),Math.round(Math.min(1440,1440/ratio)))
+    const w=Math.round(Math.min(1440,1440*ratio)),h=Math.round(Math.min(1440,1440/ratio))
+    const surface=index===-1?canvas(grainSize,grainSize):canvas(w,h)
     const ctx=background(surface,c.paperColor)
     const entry:Page={texture:this.fromCanvas(surface)}
     this.entries.set(index,entry)
-    if(index>=0){
+    if(index===-1){
+      // Repeat one fibre tile on the flyleaves at the same physical scale
+      // as the inked pages, including when the book is landscape.
+      entry.texture.wrapS=entry.texture.wrapT=RepeatWrapping
+      entry.texture.repeat.set(w/grainSize,h/grainSize)
+    }else{
       const other=index^1
       const bleed=c.pageBleed>0&&other<c.pageCount
       const paint=(own?:HTMLImageElement,reverse?:HTMLImageElement)=>{
