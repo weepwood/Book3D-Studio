@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test'
+import {choose} from './select-helper'
 
 const legacyScript=/\/(?:src\/core\/runtime\.ts|assets\/(?:runtime|three-core|three-renderer)-[^/]+\.js)(?:\?.*)?$/
 
@@ -23,6 +24,62 @@ test('原版书本在 Studio 内独立运行并同步页码',async({page})=>{
   await expect(page.locator('.page-counter')).toHaveCount(0)
   expect(legacy).toEqual([])
   expect(errors).toEqual([])
+})
+
+test('只加载当前封面的纹理，改用纸面后仍能切回布面',async({page})=>{
+  const textures:string[]=[],errors:string[]=[]
+  page.on('pageerror',e=>errors.push(e.message))
+  page.on('request',request=>{
+    const name=new URL(request.url()).pathname.match(/\/shared\/([\w-]+)\.ktx2$/)?.[1]
+    if(name)textures.push(name)
+  })
+  await page.goto('/')
+  const body=page.frameLocator('iframe').locator('body')
+  async function ready(finish:string){
+    await expect(body.locator('canvas').first()).toBeVisible({timeout:25000})
+    await expect(page.locator('.original-status')).toHaveCount(0,{timeout:25000})
+    await expect.poll(()=>body.evaluate(()=>{
+      type Reader={studioDriver?:{c:{finish:string},cover?:{
+        material:{uniforms:{bumpMapBase:{value:{image:{width:number}}}}}
+      },snapshot:()=>{idle:boolean}}}
+      const d=(window as Window&Reader).studioDriver
+      return d?.snapshot().idle&&d.cover&&d.cover.material.uniforms.bumpMapBase.value.image.width>512?d.c.finish:null
+    })).toBe(finish)
+  }
+  await ready('cloth')
+  expect(textures).toContain('bump_buckram')
+  expect(textures).not.toContain('bump_paper')
+  await page.getByText('材质',{exact:true}).first().click()
+  const trigger=page.getByRole('combobox',{name:'封面质感'})
+  for(const finish of ['matte','gloss','cloth']){
+    await choose(trigger,finish)
+    await ready(finish)
+  }
+  expect(textures.filter(t=>t==='bump_paper')).toHaveLength(1)
+  expect(textures).not.toContain('diffuse_overlay')
+  expect(errors).toEqual([])
+})
+
+test('纹理解码器加载失败后可以从原跨页重试并继续翻页',async({page})=>{
+  const decoder='**/press/basis/basis_transcoder.wasm'
+  let failures=0
+  await page.addInitScript(()=>{
+    if(window===top)localStorage.setItem('book3d.config',JSON.stringify({version:1,opening:180,pageIndex:2}))
+  })
+  await page.route(decoder,route=>{
+    failures++
+    return route.fulfill({status:503,headers:{'cache-control':'no-store'},body:'unavailable'})
+  })
+  await page.goto('/')
+  const retry=page.getByRole('button',{name:'重试预览'})
+  await expect(retry).toBeVisible({timeout:20000})
+  expect(failures).toBeGreaterThan(0)
+  await page.unroute(decoder)
+  await retry.click()
+  await expect(page.locator('.original-status')).toHaveCount(0,{timeout:25000})
+  await expect(page.locator('.page-counter')).toHaveText('4–5 / 12')
+  await page.frameLocator('iframe').locator('body').press('ArrowRight')
+  await expect(page.locator('.page-counter')).toHaveText('6–7 / 12',{timeout:15000})
 })
 
 test('旧版渲染器单独加载，分包不可用时能重新加载',async({page})=>{

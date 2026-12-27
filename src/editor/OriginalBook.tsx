@@ -14,7 +14,7 @@ type Props={ref:Ref<ReaderControls>,config:BookConfig,view:string,orbit:boolean,
 type Reader=Window & {
   mountStudioBook:(options:{
     createDriver:(kit:Kit)=>StudioDriver,artwork:Artwork,thickness:number,stackThicknessPct:number,index:number,reading:boolean,settings:BookConfig,
-  })=>void
+  })=>Promise<void>
   updateStudioBook?:(index:number,reading:boolean,settings:BookConfig)=>void
   studioRemember:()=>object
   studioRestore:(pose:object|null)=>void
@@ -131,7 +131,7 @@ export function OriginalBook(props:Props){
           setGeneration(n=>n+1)
         }
       }
-      win.mountStudioBook({artwork:art,settings:config,thickness:config.thickness/10,stackThicknessPct:stackScale(config),
+      await win.mountStudioBook({artwork:art,settings:config,thickness:config.thickness/10,stackThicknessPct:stackScale(config),
         index:config.pageIndex,reading:config.opening>=READ_ANGLE,createDriver:kit=>new StudioDriver(win,kit,config,callbacks)})
     }
     // Defer only until React has completed its mounting/cleanup cycle.
