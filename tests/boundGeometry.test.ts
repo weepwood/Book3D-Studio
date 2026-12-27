@@ -164,6 +164,40 @@ describe('embedded binding solids',()=>{
       }
     }
   })
+  it('holds the first strip against its neighbours without stretching the sheet on a short book',()=>{
+    const c={...defaults,width:250,height:120,pageCount:2,thickness:8,boardThickness:3,
+      pageInset:3,pageCurl:1,pageCorner:1,coverFlex:1}
+    for(const dir of [1,-1])for(const fraction of [.001,.32,.54,.63,.78,.999]){
+      const m=new LeafMotion(2,dir>0?0:1,180)
+      m.grab(dir,-1)
+      m.scrub(dir>0?fraction:1-fraction,0)
+      const b=bindingSection(c,1,m.split),spans=m.spans(0)
+      const strip=b.hinge/HINGE_STEPS
+      const face=(span:Span,side:number)=>{
+        const path=traceSheet(b,span,side,-1,new Float64Array(COLUMNS*3))
+        const last=4*3
+        for(let i=3;i<=last;i+=3){
+          const length=Math.hypot(path[i]-path[i-3],path[i+1]-path[i-2])
+          expect(Math.abs(length/strip-1)).toBeLessThan(.001)
+        }
+        // Outside the bonded strip the circular arc and material U are unchanged.
+        const a=span.progress*b.aperture-b.back,d=layerDepth(b,span,side)
+        const p={x:0,z:0}
+        hingePoint(b,a,d,4*strip/arcLength(b,a,d),p)
+        expect(path[last]).toBeCloseTo(p.x,12)
+        expect(path[last+1]).toBeCloseTo(p.z,12)
+        expect(path[last+2]).toBeCloseTo(4*strip/b.length,12)
+        return path
+      }
+      for(let i=1;i<spans.length;i++){
+        const left=face(spans[i-1],spans[i-1].hi),right=face(spans[i],spans[i].lo)
+        expect(left.subarray(0,2)).toEqual(right.subarray(0,2))
+        const gap=Math.hypot(left[3]-right[3],left[4]-right[4])
+        expect(gap).toBeGreaterThan(0)
+        expect(gap).toBeLessThan(.00005)
+      }
+    }
+  })
   it('constrains row and column lengths on wide, highly twisted sheets',()=>{
     const c={...defaults,width:250,height:120,pageCurl:1,pageCorner:1,pageCount:40}
     const rows=13,block=makeBlock(rows)

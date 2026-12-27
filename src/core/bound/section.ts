@@ -242,7 +242,20 @@ export function traceSheet(b:Section,span:Span,boundary:number,row:number,out:Fl
     const s=j<=HINGE_STEPS?dense*j/HINGE_STEPS:dense+stations[j-HINGE_STEPS]*(b.length-dense)
     if(!j)hingePoint(b,angle,root,0,v)
     else if(s<=arc){
-      hingePoint(b,angle,depth,s/arc,v)
+      // The first strip of paper stays bound, roughly half a millimetre
+      // along the spine tangent. Rejoin the arc with equal steps between
+      // the end of that strip and the fourth station. Keep the same paper
+      // coordinates and the small normal clearance between inner faces.
+      if(j<4){
+        const strip=dense/HINGE_STEPS
+        const x=strip*b.cos-depth*b.sin,z=strip*b.sin+depth*b.cos
+        if(j===1){v.x=x;v.z=z}
+        else{
+          hingePoint(b,angle,depth,4*strip/arc,v)
+          v.x=x+(v.x-x)*(j-1)/3
+          v.z=z+(v.z-z)*(j-1)/3
+        }
+      }else hingePoint(b,angle,depth,s/arc,v)
       if(s<b.hinge*.12&&clearance){
         const restore=clearance*(1-smooth(s/(b.hinge*.12)))
         v.x+=restore*b.sin
