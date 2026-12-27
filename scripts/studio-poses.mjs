@@ -4,10 +4,17 @@ import {openBrowser,url} from './studio-browser.mjs'
 import {mkdir,readFile,writeFile} from 'node:fs/promises'
 
 const dir='test-results/studio-poses'
-const seams=process.argv.includes('--seams')
+const pickup=process.argv.includes('--pickup')
+const seams=pickup||process.argv.includes('--seams')
 const modes=['open','turn','joint','top','side','oblique']
 const steps=[0,25,50,75,100]
-const samples=[
+const samples=pickup?[
+  {pageCount:2,pageIndex:0,width:250,height:120,boardThickness:3,thickness:8},
+  {pageCount:3,pageIndex:1,width:90,height:320,boardThickness:3,thickness:8,spineStyle:'square'},
+  {pageCount:12,pageIndex:3,thickness:8.83,pageCurl:.72,pageCorner:.65,coverFlex:.28,pageInset:2.5},
+  {pageCount:40,pageIndex:0,width:250,height:270,boardThickness:2,thickness:40},
+  {pageCount:40,pageIndex:19,width:150,height:270,boardThickness:3,thickness:60,spineStyle:'square'}
+].map(c=>({autoThickness:false,pageCurl:1,pageCorner:1,coverFlex:1,pageInset:3,...c})):[
   {pageCount:2,pageIndex:0,title:'Field Journal',spineStyle:'square',coverColor:'#76392e',inkColor:'#ead5a5'},
   {pageCount:3,pageIndex:0,width:235,height:145,finish:'matte',title:'Modern Systems',
     coverColor:'#e5d5b7',inkColor:'#293338',roughness:.85,pageCorner:1,pageCurl:1},
@@ -16,16 +23,24 @@ const samples=[
     title:'After the Light',coverColor:'#202b44',inkColor:'#c7d6f0',finish:'gloss',roughness:.24}
 ]
 
-if(seams)samples.push({width:90,height:320,pageCount:40,pageIndex:11,thickness:80,autoThickness:false,
+if(seams&&!pickup)samples.push({width:90,height:320,pageCount:40,pageIndex:11,thickness:80,autoThickness:false,
   boardThickness:.8,spineStyle:'rounded',pageCurl:1,pageCorner:1})
 const views=['front','back','spine','side','top','oblique','perspective']
-const checks=views.flatMap(direction=>[
+// Replay known curvature and cut-edge cases. Keep the pickup constant
+// as the inspection camera moves, including behind the book.
+const held=[
+  [.3,.84,1,1,.18],[3.4,.63,.91,-1,0],[8.5,.63,.967,-1,0],[20,.5,1,1,0],
+  [38,.66,1,-1,0],[39.5,.72,1,-1,0],[61,.84,1,.25,.18],[82,.84,1,-1,0]
+]
+const checks=pickup?views.flatMap(direction=>[1,-1].flatMap(drag=>
+  held.map(([percent,u,load,grip,lift])=>({mode:'pickup',direction,percent,drag,u,load,grip,lift}))
+)):views.flatMap(direction=>[
   ...steps.map(percent=>({mode:'open',direction,percent})),
   ...[.5,25,50,75,99.5].map(percent=>({mode:'turn',direction,percent})),
   {mode:'packet',direction,percent:50}
 ])
 
-async function pose({mode,percent,direction}){
+async function pose({mode,percent,direction,drag=1,u,load,grip=-.92,lift=0}){
   const driver=window.studioDriver,m=driver.motion,c=driver.c
   const angle=mode==='open'?percent*1.8:180
   const turning=mode!=='open'&&percent>0
@@ -37,13 +52,19 @@ async function pose({mode,percent,direction}){
   const rad=Math.PI/180
   window.studioRestore({...window.studioRemember(),zoom:1,panX:0,panY:0,
     x:sloped?-34*rad:0,y:sloped?42*rad:0})
-  m.sync(c.pageCount,c.pageIndex,angle,c.pageDuration,true)
+  const start=drag>0?c.pageIndex:Math.ceil(c.pageCount/2)-c.pageIndex
+  const p=drag>0?percent/100:1-percent/100
+  m.sync(c.pageCount,start,angle,c.pageDuration,true)
   if(turning){
     if(mode==='packet'){
       m.sync(c.pageCount,Math.ceil(c.pageCount/2),180,c.pageDuration)
       if(!m.pause())throw Error('无法暂停跳转')
-    }else if(!m.grab(1,-.92))throw Error('无法抓取右页')
-    m.scrub(percent/100,0)
+    }else{
+      if(lift){m.hint(drag,grip,lift);m.tick(1,c.pageDuration)}
+      if(!m.grab(drag,grip))throw Error('无法抓取纸页')
+      if(mode==='pickup')m.turn.pressure={u,load}
+    }
+    m.scrub(p,0)
     if(percent===100)m.release(false,c.pageDuration,true)
   }
   driver.dirty=true
@@ -62,9 +83,9 @@ async function pose({mode,percent,direction}){
   const png=await window.studioCapture(1,Boolean(direction),direction?1024:1600)
   const {opening,progress,settled}=driver.snapshot()
   if(Math.abs(opening-angle/180)>1e-6||
-      (turning&&percent<100&&(progress===null||Math.abs(progress-percent/100)>1e-6))||
-      settled!==c.pageIndex+Number(turning&&percent===100))throw Error('画面未到达指定姿态')
-  // Project the central 88% of each joint into this capture's pixels.
+      (turning&&percent<100&&(progress===null||Math.abs(progress-p)>1e-6))||
+      settled!==start+drag*Number(turning&&percent===100))throw Error('画面未到达指定姿态')
+  // Project 88% of the cover height, or 96% of the trimmed sheet during pickup.
   // Keep the same reference lines on the visual frames as on the
   // transparent probes, including close-ups and the two settled ends.
   function bindingLines(w,h){
@@ -73,7 +94,7 @@ async function pose({mode,percent,direction}){
       point.project(camera)
       return [(1+point.x)*w/2,(1-point.y)*h/2]
     }
-    const endpoints=[-1,1].map(side=>c.height*.044*side)
+    const endpoints=[-1,1].map(side=>mode==='pickup'?(c.height-2*c.pageInset)*.048*side:c.height*.044*side)
     const lines=[endpoints.map(y=>project(driver.book.position.clone().set(0,y,0).applyMatrix4(driver.book.matrixWorld)))]
     // The first triangle of each printed face starts at the sewn edge.
     // Average the adjoining edges before projection so a physical opening
@@ -84,10 +105,34 @@ async function pose({mode,percent,direction}){
     }
     const stacks=driver.blocks.map(b=>b.mesh).filter(m=>m.visible)
       .sort((a,b)=>a.userData.span.lo-b.userData.span.lo)
+    // The projection uses a straight line. Check that every vertex between
+    // its ends, including the separately shaded edge, really is on it.
+    for(const {geometry:g} of stacks){
+      const pos=g.attributes.position
+      const cols=g.index.getX(g.groups[0].start+2)
+      const faceSize=g.index.getX(g.groups[1].start)
+      const rows=faceSize/cols
+      if(!Number.isInteger(rows)||rows<2)throw Error('纸面网格行数异常')
+      for(let face=0;face<2;face++){
+        const first=face*faceSize
+        for(let i=0;i<rows;i++){
+          const j=first+cols*i,edge=pos.count-2*(i+1)+face
+          const y=(i/(rows-1)-.5)*(c.height-2*c.pageInset)*.1
+          if(pos.getX(j)!==pos.getX(first)||pos.getZ(j)!==pos.getZ(first)||
+            !(Math.abs(pos.getY(j)-y)<1e-6)||pos.getX(edge)!==pos.getX(j)||
+            pos.getY(edge)!==pos.getY(j)||pos.getZ(edge)!==pos.getZ(j))
+            throw Error('纸根中间顶点或切面错位')
+        }
+      }
+    }
     // On a partial opening the front endpaper can separate from the
     // following pages, so an open cover can expose a third block.
     const minimum=turning&&percent<100?3:opening?2:1
     if(stacks.length<minimum||stacks.length!==m.spans(c.pageCoupling).length)throw Error('异常纸叠数量')
+    if(mode==='pickup'){
+      const span=stacks[1].userData.span
+      if(span.drag!==drag||span.pressure?.u!==u||span.pressure.load!==load)throw Error('纸页受力状态丢失')
+    }
     let gap=0
     for(let i=1;i<stacks.length;i++){
       if(stacks[i-1].userData.span.hi!==stacks[i].userData.span.lo)throw Error('装订边界不连续')
@@ -181,7 +226,7 @@ try{
     await page.close()
     console.log(sample.pageCount+' 页 · '+modes.length*steps.length+' 张')
   }
-  const file=dir+(seams?'/seams.json':'/poses.json')
+  const file=dir+(pickup?'/pickup.json':seams?'/seams.json':'/poses.json')
   await writeFile(file,JSON.stringify({browser:browser.version(),viewport,samples,frames},null,2))
   console.log(file)
   if(!seams){
