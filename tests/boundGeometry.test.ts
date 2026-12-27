@@ -507,7 +507,7 @@ if(import.meta.env.MODE==='stress'){
       // A thick core or stiff stock cannot form a low, tight crease.
       const b=bindingSection(c,1,1)
       if(b.halfCore/b.length<.035&&b.sheet/b.length<.007)
-        pickups.push([.83,1,0,2.1,0],[.85,-1,.18,2.1,n-1])
+        pickups.push([.83,1,0,2.1,0],[.85,-1,.18,2.1,n-1],[.84,-1,.18,4.2,0])
       for(const dir of [1,-1])for(const [u,hand,lift,ratio,start] of pickups){
         const m=new LeafMotion(c.pageCount,dir>0?start:n-start,180)
         if(lift){m.hint(dir,hand,lift);m.tick(.6,.85)}
@@ -516,6 +516,7 @@ if(import.meta.env.MODE==='stress'){
         expect(m.turn!.pressure?.u).toBe(u)
         if(ratio>1)expect(m.turn!.pressure?.roll).toBe(1)
         if(ratio>2)expect(m.turn!.pressure?.compression).toBe(1)
+        if(ratio>3)expect(m.turn!.pressure?.edgeOn).toBe(1)
         for(const d of [.001,.034,.04,.065,.085,.12,.2,.28,.38,.39,.46,.5,.52,.55,.61,.63,.72,.82]){
           m.scrub(dir>0?d:1-d,0)
           verify(m)

@@ -56,7 +56,10 @@ if(import.meta.env.MODE==='stress'){
       const c={...defaults,width,height,thickness,boardThickness,pageCount:40,
         pageInset:3,pageCurl:1,pageCorner:1,coverFlex:1,autoThickness:false}
       for(const start of [0,10,12,19])for(const dir of [1,-1]){
-        const grips=[[.5,-1,.75],[.63,1,.75],[.72,-1,1.1],[.84,-1,1.5],[1,1,1.5],[.82,1,1.65],[.85,-1,2.1]]
+        const grips=[
+          [.5,-1,.75],[.63,1,.75],[.72,-1,1.1],[.84,-1,1.5],
+          [1,1,1.5],[.82,1,1.65],[.85,-1,2.1],[.84,-1,4.2]
+        ]
         for(const [u,grip,ratio] of grips){
           const m=new LeafMotion(c.pageCount,dir>0?start:20-start,180)
           if(grip>0){m.hint(dir,grip,.18);m.tick(1,.85)}

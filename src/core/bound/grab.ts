@@ -56,6 +56,7 @@ export function grabPath(c:Dimensions,motion:LeafMotion,materialU:number,
       turn.pressure={u,load}
       if(roll)turn.pressure.roll=roll
       if(compression)turn.pressure.compression=compression
+      if(ratio>2.1)turn.pressure.edgeOn=smooth((ratio-2.1)/.95)
     }
   }
   const span={lo:turn.lo+1,hi:turn.hi+1,progress:0,lift:0,

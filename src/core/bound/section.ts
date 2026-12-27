@@ -6,7 +6,7 @@ export const smooth=(n:number)=>{const t=clamp01(n);return t*t*(3-2*t)}
 
 // Once picked up, the hand keeps the same lever arm and load even
 // through braking, cancelling or catching the other face mid-flight.
-export type Pressure={u:number,load:number,roll?:number,compression?:number}
+export type Pressure={u:number,load:number,roll?:number,compression?:number,edgeOn?:number}
 
 // Coordinates in centimetres. +x runs from the binding to the right edge,
 // +y up the spine and +z toward the reader. Both boundaries describe a
@@ -161,19 +161,27 @@ function pressedSheet(b:Section,span:Span,boundary:number,row:number,angle:numbe
   const align=weight*(1-weight)*(2-weight)
   // Let the crest travel towards the fore-edge as the leaf tips over.
   // Keeping it fixed here can pull the contact back towards the reader.
-  const frequency=1.16-.34*roll*smooth((d-.43)/.27)
+  const grazing=(pressure.edgeOn??0)*press*load
+  const frequency=1.16-(.34*roll+.07*grazing)*smooth((d-.43)/.27)
   // Support the overhanging tip until the crease opens. Then flatten
   // both slopes towards the horizontal. Staying below half a radian
   // keeps the angular map monotone even at the steepest part.
   const tip=pinch*weight*drag*.52*sine
   const flatten=press?weight*press*.49*smooth((d-.36)/.185):0
+  // Near a side view, carry the low bend past the spine, then let
+  // the fore-edge unwind smoothly. Two small angular corrections keep
+  // their derivatives positive. A single larger one can reverse a slope.
+  const settle=grazing?grazing*.48*
+    smooth((d-.43)/.30)*(1-smooth((d-.56)/.36)):0
   const curve=(t:number)=>{
     const x=clamp01(t/reach),root=smooth(x/ramp)
     const wave=unfurl<1?Math.sin(2*Math.PI*x)*(1-unfurl):0
     const bow=unfurl?wave+Math.cos(Math.PI*Math.min(1,frequency*x))*root*unfurl:wave
     const slope=(tip?tip*smooth((t-.72)/.235):0)+amplitude*bow-delay*root+weight*((crown?crownSlope(crown,t):0)+
       (lift?lift*smooth((t-.45)/.55):0)+(twist?twist*smooth((t-.1)/.85):0))
-    return flatten?slope-flatten*root*Math.sin(2*(angle+b.tilt+slope)):slope
+    if(!flatten)return slope
+    const low=slope-flatten*root*Math.sin(2*(angle+b.tilt+slope))
+    return settle?low-settle*root*Math.sin(2*(angle+b.tilt+low)):low
   }
   return (t:number,bend:number,slope:number)=>{
     const rest=bend*(1-weight)+(align?align*(crownSlope(crown,t)-slope):0)
