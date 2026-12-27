@@ -280,6 +280,8 @@ test('按住翘起的页角和短拖后停住时保持形状，取消后收回�
   await expect.poll(read,{timeout:18000}).toMatchObject({idle:true,held:true,settled:2})
   const paused=await read()
   expect(paused.progress).toBeGreaterThan(0)
+  await mouse.move(...xy(.78,.51),{steps:8})
+  await mouse.move(...xy(.78,.69),{steps:8})
   await page.waitForTimeout(350)
   expect(await read()).toMatchObject({idle:true,frame:paused.frame,progress:paused.progress})
   await mouse.move(...xy(.80,.69))

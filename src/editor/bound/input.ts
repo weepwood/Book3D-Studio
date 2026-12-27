@@ -188,13 +188,18 @@ export function installInput(host:Host,kit:Kit,store:Store,book:T.Group,motion:L
     const dx=point.x-p.start.x
     if(!p.moved&&distance(p.start,point)<4)return
     p.moved=true
+    let redraw=true
     if(p.mode==='read'){
+      const first=!p.path
       if(!p.path){
         if(Math.abs(dx)<4||!motion.grab(p.hit.side,p.hit.grip))return
         p.path=grabPath(config(),motion,p.hit.u,projectGrip(),gripWidth(host.innerWidth),p.hit.contact)
       }
       const progress=p.path(dx)
       const last=motion.turn!
+      // Vertical jitter or continued motion beyond a stop changes release
+      // velocity and timing, but only a different pose needs another draw.
+      redraw=first||progress!==last.p
       const speed=(progress-last.p)*1000/Math.max(8,e.timeStamp-p.time)
       motion.scrub(progress,Math.max(-4,Math.min(4,last.velocity*.35+speed*.65)))
     }else if(p.mode==='cover'){
@@ -205,7 +210,7 @@ export function installInput(host:Host,kit:Kit,store:Store,book:T.Group,motion:L
       pose.y+=(point.x-p.last.x)*.008
     }
     p.last=point;p.time=e.timeStamp
-    request(p.mode==='cover'||p.mode==='read')
+    if(redraw)request(p.mode==='cover'||p.mode==='read')
   }
   function up(e:PointerEvent){
     ignore(e)
