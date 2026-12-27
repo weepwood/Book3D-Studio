@@ -186,7 +186,7 @@ describe('default camera and toolbar clearance',()=>{
     const view=views[0],surfaces=inspectionSurfaces(),pivot=new Object3D()
     const vertex=new Vector3(),col=COLUMNS-5,row=6
     const lens={zoom:1,panX:0,panY:0}
-    for(const yaw of [18,25,32,38])for(const dir of [1,-1]){
+    for(const yaw of [0,3,10,18,25,32,38,42,45,48,50,55])for(const dir of [1,-1]){
       const c={...defaults,yaw:dir*yaw-28,pitch:5}
       orientBook(pivot.rotation,c,1)
       const rotation=new Matrix4().makeRotationFromEuler(pivot.rotation)
@@ -206,7 +206,7 @@ describe('default camera and toolbar clearance',()=>{
       paper.update(bindingSection(c,1,m.split),m.spans(0)[0])
       m.grab(dir,0)
       const path=grabPath(c,m,paper.uv[2*col],gripProjection(view,rotation,true,lens),gripWidth(view.width))
-      for(const distance of [4,8,12,16,22,32,48,64,96,128]){
+      for(const distance of [4,8,12,16,22,26,30,32,38,48,64,96,128]){
         const dx=-dir*distance
         m.scrub(path(dx),0)
         expect(Math.abs(screenX()-initial-dx),[dir,yaw,distance].join('/')).toBeLessThan(2)

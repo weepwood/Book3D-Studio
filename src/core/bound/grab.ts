@@ -44,8 +44,16 @@ export function grabPath(c:Dimensions,motion:LeafMotion,materialU:number,
     const x=turn.drag*b.length*u,y=b.pageHeight*row*.5
     const origin=project(x,y,0,b),width=project(x+1,y,0,b)-origin
     const rise=turn.drag*(project(x,y,1,b)-origin)
-    const load=width>0?Math.sqrt(smooth((rise/width-.12)/.42))*smooth((u-.1)/.4):0
-    if(load>0)turn.pressure={u,load}
+    // Even head-on, lifting a flat leaf shortens its projection only
+    // quadratically. A light preload takes up those first few pixels.
+    const ratio=width>0?rise/width:-1
+    const load=Math.sqrt(smooth((ratio+.10)/.85))*smooth((u-.1)/.4)
+    if(load>0){
+      // At grazing angles the rise can project farther horizontally than
+      // the pull. Start a rolling bend and carry it through any reversal.
+      const roll=smooth((ratio-.8)/.4)
+      turn.pressure=roll?{u,load,roll}:{u,load}
+    }
   }
   const span={lo:turn.lo+1,hi:turn.hi+1,progress:0,lift:0,
     grip:turn.grip,drag:turn.drag,pressure:turn.pressure}

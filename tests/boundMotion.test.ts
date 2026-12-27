@@ -325,8 +325,25 @@ describe('embedded reading motion',()=>{
       settle(m)
       expect(m.settled).toBe(3)
       m.grab(dir,.8)
-      grabPath(defaults,m,.84,x=>18*x,180)
+      grabPath(defaults,m,.84,(x,_y,z)=>18*x-dir*5*z,180)
       expect(m.turn!.pressure).toBeUndefined()
+    }
+  })
+  it('preloads a frontal pickup and only rolls the near face at a steep angle',()=>{
+    for(const dir of [1,-1]){
+      const pickup=(ratio:number)=>{
+        const m=new LeafMotion(12,3,180)
+        m.grab(dir,-.4)
+        grabPath(defaults,m,.84,(x,_y,z)=>18*(x+dir*ratio*z),180)
+        return m.turn!.pressure
+      }
+      const flat=pickup(0)!
+      expect(flat.load).toBeGreaterThan(0)
+      expect(flat.load).toBeLessThan(.25)
+      expect(flat.roll).toBeUndefined()
+      expect(pickup(-1.5)).toBeUndefined()
+      expect(pickup(1)!.roll).toBeCloseTo(.5,9)
+      expect(pickup(1.5)).toEqual({u:.84,load:1,roll:1})
     }
   })
   it('bounds the projection work at re-grab and only looks up the path during a drag',()=>{
