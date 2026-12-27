@@ -55,6 +55,9 @@ patch('"/images/pages-web/Nomad','"./images/pages-web/Nomad')
 // A narrow desktop preview still needs mipmaps for repeated endpaper patterns.
 patch('t.minFilter=e?u.VV:u.Q4,t.magFilter=u.VV,t.generateMipmaps=!e,t.anisotropy=r','t.minFilter=(e&&!window.studioParams)||t.isCompressedTexture&&t.mipmaps.length<2?u.VV:u.Q4,t.magFilter=u.VV,t.generateMipmaps=(!e||!!window.studioParams)&&!t.isCompressedTexture,t.anisotropy=r')
 patch("onCreated:e=>{let t=e.gl;t.shadowMap.enabled", "onCreated:e=>{window.studioSetup?.(e);let t=e.gl;t.shadowMap.enabled")
+// The Studio driver is silent. Avoid starting the demo audio engine
+// on the first gesture, when it can block the page turn for hundreds of ms.
+patch('function d(){return _||u||(u=!0,l.forEach','function d(){if(window.studioSetup)return!1;return _||u||(u=!0,l.forEach')
 // Optional Studio controls. The standalone reader has no editor state.
 patch('curlStrength:nm,curlFalloff:nx,stretch:nu','curlStrength:nm*(window.studioParams?.curl??1),tipFoldStrength:window.studioParams?.corner??1,curlFalloff:nx,stretch:nu')
 patch('y.cursorLiftOffset=(u?-1:1)*z*eP.current','y.cursorLiftOffset=(u?-1:1)*z*eP.current*(window.studioParams?.hover??1)')

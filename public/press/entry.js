@@ -1,5 +1,10 @@
 // Local adapter for the original BookStack and its React runtime.
 TURBOPACK.push(["studio.js",990001,e=>{
+  // The demo queues its paper texture as soon as BookStack is imported.
+  // Studio renders separate sheets. Defer that map until a paper jacket
+  // actually requests it, keeping the original loader and URL resolver.
+  const texture=studioEmbedded?e.i(48585).K:null
+  if(studioEmbedded)window.studioMaps={shared_bump_paper:texture('shared_bump_none')}
   const r=e.i(91788),dom=e.r(57647),book=e.i(76489),base=e.i(67168).I[0]
   const Y=e.i(50016), eE=e.i(72646), y=e.i(63913)
   const velocity={current:{x:0,y:0}}
@@ -68,42 +73,81 @@ TURBOPACK.push(["studio.js",990001,e=>{
     return {lookInsideOpenProgressRef:nC2,lookInsideCoverProgressRef:nM2,
       lookInsidePreparePages:prepare,onLookInsideTopTexturesReady:pf}
   }
-  window.mountStudioBook=({pages,maps,thickness,stackThicknessPct,index,reading,onTurn,onRead,onReady,original=false,settings})=>{
-    window.studioMaps=maps
-    if(!original)window.studioConfigure(settings)
-    const material={...base.material.material,thickness}
-    if (maps) Object.assign(material,{
-      bumpMapBase:settings.finish==='cloth'?'shared_bump_buckram':'shared_bump_paper',
-      bumpScaleBase:settings.finish==='gloss' ? .008 : settings.finish==='matte' ? .025 : .045,
-      foilOpacity:settings.finish==='gloss'?1.35:.45,bumpScaleCustom:.08
-    })
-    // Reserve one endpaper leaf on each side, outside Studio's page numbering.
-    const offset=original?0:1
-    const logo=base.pageImages[0]
-    const images=original?pages:[logo,logo,...pages,...(pages.length%2?['#f8f4ea']:[]),logo,logo]
-    const initialBooks=[original?base:{...base,stackThicknessPct,tintedLeaves:undefined,folios:undefined,pageColor:settings.paperColor,material:{...base.material,material},pageImages:images,
-      pageCount:images.length,startPage:index+offset}]
+  // The loader expects URLs. Reserve distinct colour and mask textures
+  // with two single pixels, then install the original canvases before the
+  // first draw. No full-size JPEG/PNG encode and subsequent decode.
+  function mapSlots(){
+    const tile=document.createElement('canvas')
+    tile.width=tile.height=1
+    const ctx=tile.getContext('2d')
+    const slot=fill=>{
+      ctx.fillStyle=fill
+      ctx.fillRect(0,0,1,1)
+      return tile.toDataURL()
+    }
+    const color=slot('#808080')
+    return {NOMAD_diffuse:color,NOMAD_bump:color,NOMAD_foil:slot('#00ff00')}
+  }
+  function prepareTextures(){
+    const loader=e.i(99891).w()
+    const paper=texture('shared_bump_paper'),load=loader.load.bind(loader)
+    // BookStack requests this map in a group, then individually. A second
+    // fetch can transfer and transcode the entire file again. The two
+    // consumers change their samplers independently, so share just the
+    // decoded pixels within this iframe and give each its own texture.
+    let decoded
+    loader.load=(url,ready,progress,fail)=>{
+      if(url!==paper)return load(url,ready,progress,fail)
+      decoded??=new Promise((resolve,reject)=>load(url,resolve,progress,reject))
+      decoded.then(map=>ready(map.clone()),fail)
+    }
+    return loader.init()
+  }
+  window.mountStudioBook=({pages,artwork,thickness,stackThicknessPct,index,reading,onTurn,onRead,onReady,original=false,settings,createDriver})=>{
+    if(!original){
+      const material={...base.material.material,thickness,
+        bumpMapBase:settings.finish==='cloth'?'shared_bump_buckram':'shared_bump_paper',
+        bumpScaleBase:settings.finish==='gloss' ? .008 : settings.finish==='matte' ? .025 : .045,
+        foilOpacity:settings.finish==='gloss'?1.35:.45,bumpScaleCustom:.08
+      }
+      // The adjustable jacket replaces the source model's baked overlay.
+      // Rebuild the slots so switching to a paper cover restores its bump.
+      window.studioMaps={...mapSlots(),shared_diffuse_overlay:texture('shared_diffuse_none')}
+      if(settings.finish==='cloth')window.studioMaps.shared_bump_paper=texture('shared_bump_none')
+      const kit=e.i(32369)
+      window.studioDriver=createDriver({
+        Float32Array,Uint16Array,Group:kit.C9,Mesh:kit.kE,BufferGeometry:kit.ld,BufferAttribute:kit.f5,
+        MeshPhongMaterial:kit.Z8,CanvasTexture:kit.Nk,
+        Raycaster:kit.zx,Vector2:kit.wq,Vector3:kit.cE,SRGBColorSpace:kit.nj
+      })
+      const source={...base,stackThicknessPct,tintedLeaves:undefined,folios:undefined,
+        pageImages:[],pageCount:settings.pageCount+4,pageColor:settings.paperColor,
+        material:{...base.material,material}}
+      // Start the shared KTX2 loader while the GLB is being decoded.
+      // Its init promise is also used by the first compressed texture.
+      const transcoder=prepareTextures()
+      dom.createRoot(document.getElementById('root')).render(r.createElement(book.I,{
+        books:[source],skipIntro:true,scrollProgress:0,activeBookIndex:0,rotationVelocityRef:velocity,
+        isDetailOpen:true,detailBookIndex:0,frameloopPaused:true,
+        onFirstBookReady:()=>{
+          if(artwork){window.studioArtwork(artwork);artwork=undefined}
+          window.studioDriver.loaded()
+        }
+      }))
+      return transcoder
+    }
+    const books=[base]
     let current=index, opened=reading
     function Viewer(){
       const [page,setPage]=r.useState(index), [read,setRead]=r.useState(reading)
-      const [params,edit]=r.useState(settings)
-      const [books,setBooks]=r.useState(initialBooks)
-      window.studioFirstPage=image=>setBooks(([source])=>{
-        const pageImages=source.pageImages.slice()
-        pageImages[2]=image
-        return [{...source,pageImages}]
-      })
-      const opening=useOpening(read,read?180:params?.opening??0)
-      if(!original)window.studioCoverProgress=opening.lookInsideCoverProgressRef
+      const opening=useOpening(read,read?180:0)
       const turn=r.useCallback(update=>{
-        // Studio owns the saved position. Ignore the website's localStorage restore.
+        // Navigation owns the saved position in the standalone demo.
         if(typeof update!=='function') return
         const next=Math.max(0,Math.min(Math.ceil(pages.length/2),update(current)))
-        if(next===current && !original){onRead(false);return}
         if(next!==current){current=next;setPage(next);onTurn(next)}
       },[])
-      window.updateStudioBook=(value,state,next)=>{
-        if(next){window.studioConfigure(next);edit(next)}
+      window.updateStudioBook=(value,state)=>{
         current=value
         opened=state
         setPage(value)
@@ -112,9 +156,9 @@ TURBOPACK.push(["studio.js",990001,e=>{
       }
       return r.createElement(book.I,{books,skipIntro:true,scrollProgress:0,activeBookIndex:0,
         rotationVelocityRef:velocity,isDetailOpen:true,detailBookIndex:0,...opening,
-        lookInsidePageInteractionOpen:read,lookInsidePageIndex:page+offset,setLookInsidePageIndex:turn,
-        onFirstBookReady:onReady,onDetailBookClick:()=>{if(!opened && (!params||params.interaction==='click'))onRead(true)},
-        onLookInsideDragOpen:()=>{if(!params||params.interaction==='click')onRead(true)},onLookInsideDragClose:()=>onRead(false)})
+        lookInsidePageInteractionOpen:read,lookInsidePageIndex:page,setLookInsidePageIndex:turn,
+        onFirstBookReady:onReady,onDetailBookClick:()=>{if(!opened)onRead(true)},
+        onLookInsideDragOpen:()=>onRead(true),onLookInsideDragClose:()=>onRead(false)})
     }
     addEventListener('keydown',event=>{
       if(event.key==='Escape')onRead(false)

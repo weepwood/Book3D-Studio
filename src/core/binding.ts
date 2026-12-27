@@ -1,5 +1,9 @@
 import type {BookConfig} from './schema'
 
+export const READ_ANGLE=175
+export const leafCount=(c:Pick<BookConfig,'pageCount'|'pageImages'>)=>Math.ceil(Math.max(2,c.pageCount,c.pageImages.length)/2)
+export function nextLeaf(index:number,delta:number,count:number){return Math.max(0,Math.min(count,Math.round(index+delta)))}
+
 // Two printed faces per leaf, plus one physical endpaper at either end.
 // Studio's short-book stock and binding allowance are preview dimensions in mm.
 export const boundLeaves=(pages:number)=>Math.ceil(pages/2)+2
@@ -21,8 +25,8 @@ export function stackScale(c:BookConfig){
 }
 
 // Zero-based even faces appear on the right. Fit, never crop, the artwork.
-export function pageArtBox(index:number,width:number,height:number,sourceWidth:number,sourceHeight:number){
-  const gutter=width*.115, outer=width*.025, available=width-gutter-outer
+export function pageArtBox(index:number,width:number,height:number,sourceWidth:number,sourceHeight:number,inside=.115){
+  const gutter=width*inside, outer=width*.025, available=width-gutter-outer
   const scale=Math.min(available/sourceWidth,height*.95/sourceHeight)
   const w=sourceWidth*scale,h=sourceHeight*scale
   return {x:(index%2?outer:gutter)+(available-w)/2,y:(height-h)/2,w,h}

@@ -5,7 +5,7 @@ export const settingGroups={
  material:['coverColor','inkColor','paperColor','finish','roughness'],
  reading:['pageCurl','pageDuration','pageCorner','pageHover','pageBleed'],
  scene:['light','background'], interaction:['interaction'],
- cover:['coverZoom','coverX','coverY'],back:['backZoom','backX','backY'],spine:['spineZoom','spineX','spineY']
+ cover:['ornament','coverZoom','coverX','coverY'],back:['backZoom','backX','backY'],spine:['spineZoom','spineX','spineY']
 } as const satisfies Record<string,readonly (keyof BookConfig)[]>
 export type SettingGroup=keyof typeof settingGroups
 export function resetSettings(c:BookConfig,...groups:SettingGroup[]):BookConfig{

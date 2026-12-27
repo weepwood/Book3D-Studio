@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>翻页与书脊检查 · Book3D Studio</title>
+<style>
+:root{--paper:#f8f7f2;--table:#e9e7df;--faint:#dfded7;--muted:#68726a;--ink:#202f28;--green:#294e3f;--selection:#e5ebe4}
+*{box-sizing:border-box}
+body,button{font:14px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--ink)}
+body{margin:0;background:var(--paper)}
+button{border:0;background:none;cursor:pointer;touch-action:manipulation;padding:0}
+button:focus-visible,a:focus-visible{outline:3px solid #7b9279;outline-offset:4px}
+button:hover{color:#0e6c45}
+button:disabled{opacity:.3;cursor:default}
+h1,h2,p{margin:0}
+header{height:64px;padding:0 30px;display:flex;align-items:center;gap:22px;border-bottom:1px solid var(--faint)}
+header h1{font-size:18px;letter-spacing:-.4px;font-weight:700}
+header h1 span{font-weight:400;color:#5c6b62}
+header h2{padding-left:22px;border-left:1px solid #c9ccc5;font-size:14px;font-weight:500;letter-spacing:1px}
+header p{margin-left:auto;font-size:12px;color:var(--muted)}
+header a{color:var(--green);font-size:13px;text-decoration:none;display:inline-flex;align-items:center;min-height:42px}
+header a:hover{text-decoration:underline;text-underline-offset:4px}
+main{display:grid;grid-template-columns:240px 1fr;min-height:600px;height:calc(100dvh - 64px)}
+aside{display:flex;flex-direction:column;gap:18px;padding:28px 18px;border-right:1px solid var(--faint);overflow:auto}
+aside h2{font-size:13px;font-weight:500;letter-spacing:.5px;color:#56645b}
+#samples{display:flex;flex-direction:column;gap:8px}
+.book{display:flex;gap:14px;align-items:center;text-align:left;min-height:75px;padding:10px 12px;border-radius:8px}
+.book:hover,.option:hover{background:#eeefe8}
+.book[aria-pressed=true]{background:var(--selection);color:var(--green)}
+.swatch{width:42px;display:grid;place-items:center;flex:none}
+.swatch i{position:relative;display:block;width:32px;height:43px;border-radius:3px 1px 1px 3px;background:linear-gradient(90deg,#0003,#ffffff17 7%,#0002 12%,transparent 17%),var(--c);box-shadow:1px 2px 3px #0002}
+.book:nth-child(2) i{width:41px;height:27px}
+.swatch i:before{content:"";position:absolute;inset:3px 2px 3px 5px;border:1px solid var(--g);opacity:.48}
+.swatch i:after{content:"";position:absolute;top:37%;left:30%;width:48%;height:1px;background:var(--g);opacity:.67}
+.book b{display:block;font-size:14px;font-weight:550}
+.book small{display:block;margin-top:3px;font-size:12px;color:var(--muted)}
+#description{margin-top:5px;border-top:1px solid var(--faint);padding:18px 6px}
+#description h3{margin:0 0 10px;font-size:14px}
+#note{font-size:13px;line-height:1.85;color:#536158}
+.hint{margin-top:auto;padding:0 6px 4px;color:var(--muted);font-size:12px;line-height:1.9}
+section{min-width:0;display:grid;grid-template-rows:auto 1fr auto;min-height:0}
+nav{display:flex;align-items:center;justify-content:space-between;padding:12px 25px;gap:10px}
+#views,.zoom{display:flex;align-items:center;gap:5px}
+.option{height:34px;padding:0 14px;white-space:nowrap;font-weight:500;border-radius:6px;font-size:13px}
+.option[aria-pressed=true]{background:var(--green);color:white}
+.zoom button{min-width:32px;height:32px;border-radius:6px;text-align:center;display:grid;place-items:center;font-size:18px;font-weight:400}
+.zoom button:hover,.arrow:not(:disabled):hover{background:#fff}
+.zoom #reset{font:13px ui-monospace,monospace;width:58px;color:var(--green)}
+#stage{position:relative;isolation:isolate;overflow:hidden;min-height:0;background:var(--table);display:grid;place-items:center;user-select:none}
+#screen{position:absolute;inset:0;display:grid;place-items:center;overflow:hidden;cursor:zoom-in;touch-action:pan-y}
+#screen.zoomed{cursor:grab;touch-action:none}
+#screen.dragging{cursor:grabbing}
+#picture{display:block;position:absolute;height:100%;width:100%;object-fit:contain;pointer-events:none}
+.arrow{position:absolute;top:50%;transform:translateY(-50%);width:38px;height:38px;border-radius:50%;background:#fff9;border:1px solid #17261517;display:grid;place-items:center}
+.arrow svg{height:18px;width:18px}
+#prev{left:18px}#next{right:18px}
+footer{padding:16px 24px 20px}
+.caption{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-bottom:14px;font-size:13px;color:var(--muted)}
+#state{font-weight:550;color:var(--green)}
+#steps{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}
+.step{display:grid;gap:6px;justify-items:center;color:var(--muted);font:12px ui-monospace,monospace}
+.step img{border:2px solid transparent;border-radius:6px;width:100%;height:clamp(45px,8vh,82px);object-fit:contain;background:var(--table)}
+.step[aria-pressed=true] img{border-color:var(--green)}
+.step[aria-pressed=true]{color:var(--green);font-weight:700}
+@media(max-width:985px){
+nav{padding:10px 12px}
+.option{padding:0 10px}
+}
+@media(max-width:860px){
+main{grid-template-columns:185px 1fr}aside{padding:20px 11px}.book{padding:7px;gap:8px}.book small{font-size:11px}
+nav{padding:10px 12px}.option{padding:0 8px}footer{padding:14px}.arrow{width:30px;height:30px}#prev{left:6px}#next{right:6px}
+}
+@media(max-width:685px){
+header{height:55px;padding:0 16px;gap:15px}header h2{font-size:13px;padding-left:14px}header h1{font-size:16px}header p{display:none}
+header a{margin-left:auto;font-size:12px}
+main{display:flex;flex-direction:column;height:auto;min-height:0}aside{padding:12px;border:0;border-bottom:1px solid var(--faint)}
+aside h2,#description,.hint{display:none}#samples{display:grid;grid-template-columns:repeat(4,1fr);gap:4px}
+.book{flex-direction:column;gap:2px;text-align:center;min-height:0;padding:6px 0}.swatch{height:46px;transform:scale(.8)}.book b{font-size:12px}.book b span{display:block}.book small{display:none}
+nav{gap:4px}#views,.zoom{gap:0}.option{padding:0 10px;font-size:12px}
+.zoom #reset{width:45px;font-size:11px}.zoom button{min-width:24px}
+#stage{height:clamp(286px,calc(100svh - 395px),560px)}.arrow{top:auto;transform:none;bottom:10px}#prev{left:12px}#next{right:12px}
+.caption{font-size:12px;gap:4px;flex-wrap:wrap}#steps{gap:6px}.step img{height:46px}.step{font-size:11px}
+}
+@media(max-width:550px){
+nav{padding:8px 14px;gap:10px}
+#views{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));flex:1;gap:1px 3px}
+.option{padding:0 2px}
+.zoom{border-left:1px solid var(--faint);padding-left:6px}
+#stage{height:clamp(250px,calc(100svh - 428px),560px)}
+}
+@media(max-width:385px){header h1 span{display:none}}
+@media(max-width:350px){.option{padding:0}nav{padding:8px;gap:4px}.book b{font-size:11px}header h2{font-size:12px}}
+#traces{position:absolute;inset:0;width:100%;height:100%;overflow:hidden;pointer-events:none}
+#traces .halo{stroke:#fffef5;stroke-width:4;opacity:.91}
+#traces .mark{stroke:var(--paint);stroke-width:2;stroke-linecap:round}
+#traces .origin{--paint:#00706a}
+#traces .root{--paint:#b34616}
+#traces .origin line.mark{stroke-dasharray:5,6}
+#traces circle{fill:#fcfbf4}
+#toggleRoots{border-radius:6px;border:1px solid #a7b5ac;display:inline-flex;align-items:center;gap:6px;padding:0 10px;color:#284f3e;height:32px;font-weight:500;font-size:13px}
+#toggleRoots svg{width:16px;height:16px}
+#toggleRoots:hover{background:#fff}
+#toggleRoots[aria-pressed=true]{background:var(--green);border-color:var(--green);color:white}
+#toggleRoots kbd{border-radius:3px;font:11px ui-monospace,monospace;opacity:.8;padding:1px 3px;border:1px solid #72887780}
+#toggleRoots[aria-pressed=true] kbd{border-color:#c9dccc66}
+.caption{padding:0 0 10px;min-height:40px}
+#state,.measure{white-space:nowrap}
+#spec{margin-right:auto}
+#legend:not([hidden]){display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-right:auto;font-size:12px;color:var(--ink)}
+#spineLabel:before,#rootLabel:before{content:'';display:inline-block;width:19px;margin-right:6px;border-top:2px dashed #00706a;vertical-align:middle}
+#rootLabel:before{border-top:2px solid #b34616}
+#rootInfo{font-variant-numeric:tabular-nums;color:#5d685f}
+#rootHelp{line-height:1.7;font-size:12px;color:#56655b;padding:0 4px}
+#rootHelp b{font-weight:600;color:var(--green)}
+#traceText{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(100%)}
+@media(max-width:965px){#toggleRoots kbd,.wideText{display:none}#legend:not([hidden]){gap:9px}}
+@media(max-width:760px){#legend .measure{display:none}}
+@media(max-width:685px){#rootHelp{display:none}#legend .measure{display:inline}}
+@media(max-width:550px){#toggleRoots{padding:0 8px;font-size:12px;gap:4px}.caption{gap:8px}#legend:not([hidden]){gap:9px} #legend .measure{display:none}}
+@media(max-width:420px){#rootLabel:before,#spineLabel:before{width:13px;margin-right:3px}#legend:not([hidden]){gap:7px}#spec{font-size:11px}#spec .measure{display:none}}
+@media(max-width:350px){#toggleRoots{padding:0 7px}#toggleRoots svg{display:none}.caption{gap:5px}}
+
+#legend button{font-size:12px;min-height:32px;color:var(--ink);border-bottom:1px dotted #9eaca3;white-space:nowrap}
+#legend button:hover:not(:disabled){color:#00503a;background:#ecf0e6}
+#legend button[aria-pressed=false]{text-decoration:line-through;opacity:.6}
+#legend button:disabled{opacity:1;border-color:transparent}
+@media(max-width:385px){#legend:not([hidden]){gap:5px}}
+</style>
+</head>
+<body>
+<header><h1>Book3D <span>Studio</span></h1><h2>翻页与装订检查</h2><p>4 种书样　·　120 张 WebGL 定位帧</p><a href="poses.json" download>下载坐标 ↓</a></header>
+<main>
+<aside><h2>选择书样</h2><div id="samples" role="group" aria-label="选择书样"></div>
+<div id="description"><h3 id="topic"></h3><p id="note"></p></div>
+<p id="rootHelp" hidden><b>装订线</b>　点下方图例可分别查看书脊中心和纸根。沿书脊看时，线会缩成圆点。<br>两条橙线之间是纸厚，间隙指每处接缝两面的距离。标记也显示被遮挡的位置。</p><p class="hint">用 ← → 键切换进度。<br>点画面放大，拖动查看局部。<br>按 Esc 恢复完整画面。</p></aside>
+<section aria-label="定位帧查看器">
+<nav><div id="views" role="group" aria-label="检查视角"></div><div class="zoom">
+<button id="less" aria-label="缩小">−</button><button id="reset" title="恢复完整画面">100%</button><button id="more" aria-label="放大">+</button>
+</div></nav>
+<div id="stage"><div id="screen"><img id="picture" alt="定位帧"><svg id="traces" preserveAspectRatio="none" aria-hidden="true"></svg></div>
+<button id="prev" aria-label="上一帧" class="arrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="m15 5-7 7 7 7"/></svg></button>
+<button id="next" aria-label="下一帧" class="arrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="m9 5 7 7-7 7"/></svg></button></div>
+<footer><div class="caption"><span id="state" aria-live="polite"></span><span id="spec"></span><span id="legend" hidden><button id="spineLabel" title="切换书脊中心线">书脊<span class="wideText">中心</span></button><button id="rootLabel" title="切换纸根接缝">纸根</button><span id="rootInfo" class="measure"></span></span>
+<button id="toggleRoots" aria-pressed="false" aria-controls="traces" aria-keyshortcuts="S" title="显示或隐藏书脊中心与纸页接缝（S）"><svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 3h4v14H3zM13 3h4v14h-4zM10 2v3m0 2v3m0 2v3m0 2v1"/></svg>装订线<kbd>S</kbd></button>
+<span id="traceText" role="status"></span>
+</div>
+<div id="steps" role="group" aria-label="进度"></div></footer>
+</section></main>
+<script>
+// Filled with relative PNG paths and screen coordinates by studio-poses.mjs.
+const captures=/*STUDIO_CAPTURES*/null
+const samples=[
+  {n:2,name:'双面短册',type:'方背 · 布面',size:'150 × 220 mm',ink:'#ead5a5',color:'#76392e',note:'全书只有一张印刷纸。观察正反面、前后环衬和封板之间的层次。'},
+  {n:3,name:'横版短册',type:'圆背 · 哑光',size:'235 × 145 mm',ink:'#293338',color:'#e5d5b7',note:'页角柔性和纸张卷曲都调到最大。检查横向长纸边的弯折和第三个印刷面。'},
+  {n:12,name:'标准精装',type:'圆背 · 布面',size:'150 × 220 mm',ink:'#dec48d',color:'#354d40',note:'从第 4–5 页翻到第 6–7 页。观察纸角的弯曲、书沟阴影和落页后的左右厚度。'},
+  {n:40,name:'方背厚册',type:'方背 · 亮面',size:'150 × 220 × 60 mm',ink:'#c7d6f0',color:'#202b44',note:'从书中部打开，手动设置 60 毫米厚度。观察厚纸块沿装订弧线展开时的间距。'}
+]
+const views=[['open','开合'],['turn','翻页'],['joint','书脊近景'],['top','俯视'],['side','侧视'],['oblique','斜视']]
+const $=id=>document.getElementById(id)
+const buttons=(name,list,markup,click)=>{
+ const parent=$(name)
+ return list.map((item,i)=>{
+   const btn=document.createElement('button')
+   btn.innerHTML=markup(item,i)
+   btn.className=({samples:'book',views:'option',steps:'step'})[name]
+   btn.onclick=()=>click(i)
+   parent.append(btn)
+   return btn
+ })
+}
+let book=2,view=1,step=2,zoom=1,x=0,y=0
+const books=buttons('samples',samples,s=>'<span class="swatch" aria-hidden="true" style="--c:'+s.color+';--g:'+s.ink+'"><i></i></span><span><b>'+s.n+' 页<span>'+s.name+'</span></b><small>'+s.type+'</small></span>',i=>{book=i;home();render()})
+const options=buttons('views',views,v=>v[1],i=>{view=i;home();render()})
+const phases=buttons('steps',[0,25,50,75,100],n=>'<img alt=""><span>'+n+'%</span>',i=>{step=i;render()})
+const screenBox=$('screen'),picture=$('picture'),clamp=(v,lo,hi)=>Math.min(hi,Math.max(lo,v))
+const mark=(buttons,i)=>buttons.forEach((b,j)=>b.setAttribute('aria-pressed',String(i===j)))
+
+let tracing=false,centerOn=true,rootsOn=true
+const group=$('traces')
+const createShape=(type,attrs)=>{
+ const el=document.createElementNS('http://www.w3.org/2000/svg',type)
+ for(const [k,v] of Object.entries(attrs))el.setAttribute(k,v)
+ return el
+}
+const key=()=>samples[book].n+'/'+views[view][0]+'-'+(step*25)
+function drawOverlay(){
+ group.replaceChildren()
+ if(!tracing)return
+ const {lines,width,height}=captures[key()].projection
+ // Match object-fit: contain, including the margins of a tall viewport.
+ const {width:w,height:h}=screenBox.getBoundingClientRect()
+ const k=zoom*Math.min(w/width,h/height)
+ const place=([u,v])=>[w/2+x+k*(u-width/2),h/2+y+k*(v-height/2)]
+ group.setAttribute('viewBox','0 0 '+w+' '+h)
+ const base=createShape('g',{class:'back'}),ink=createShape('g',{class:'front'})
+ for(const [i,line] of lines.entries()){
+  if(lines.length>1&&!(i?rootsOn:centerOn))continue
+  const [[x1,y1],[x2,y2]]=line.map(place)
+  const span=Math.hypot(x1-x2,y1-y2)
+  const type=i?'root':'origin'
+  // End-on projections reduce a whole sewn line to a single point.
+  const short=span<8
+  const points=short?{cx:(x1+x2)/2,cy:(y1+y2)/2,r:i?2.6:6.6}:{x1,y1,x2,y2}
+  const shape=short?'circle':'line'
+  const el=createShape('g',{class:type,'data-line':i})
+  base.append(createShape(shape,{...points,class:'halo'}))
+  el.append(createShape(shape,{...points,class:'mark'}))
+  if(i)ink.prepend(el)
+  else ink.append(el)
+ }
+ group.append(base,ink)
+}
+function legend(){
+ const {lines,gap}=captures[key()].projection
+ const n=lines.length-1
+ const amount=gap===0?'0':gap<1e-4?'小于 0.001':(gap*10).toFixed(3)
+ $('legend').hidden=!tracing
+ $('spec').hidden=tracing
+ $('spineLabel').disabled=n===0
+ $('spineLabel').setAttribute('aria-pressed',String(centerOn||!n))
+ $('rootLabel').setAttribute('aria-pressed',String(rootsOn))
+ $('rootLabel').hidden=n===0
+ $('rootLabel').textContent='纸根'+(n>1?' × '+n:'')
+ $('rootInfo').textContent=n?'接缝最大间隙 '+amount+' mm':'合拢为一叠'
+ $('rootHelp').hidden=!tracing
+ $('traceText').textContent=!tracing?'装订线已关闭':n?(centerOn?'显示书脊。':'')+(rootsOn?'显示 '+n+' 条纸根接缝。最大间隙 '+amount+' 毫米。':''):'显示书脊中心。纸张合拢为一叠。'
+}
+$('spineLabel').onclick=()=>{
+ centerOn=!centerOn
+ if(!centerOn)rootsOn=true
+ legend();drawOverlay()
+}
+$('rootLabel').onclick=()=>{
+ rootsOn=!rootsOn
+ if(!rootsOn)centerOn=true
+ legend();drawOverlay()
+}
+$('toggleRoots').onclick=()=>{
+ tracing=!tracing
+ $('toggleRoots').setAttribute('aria-pressed',String(tracing))
+ legend()
+ drawOverlay()
+}
+new ResizeObserver(drawOverlay).observe(screenBox)
+
+function position(){
+ const mx=screenBox.clientWidth*(zoom-1)/2,my=screenBox.clientHeight*(zoom-1)/2
+ x=clamp(x,-mx,mx);y=clamp(y,-my,my)
+ picture.style.transform='translate('+x+'px,'+y+'px) scale('+zoom+')'
+ drawOverlay()
+ screenBox.classList.toggle('zoomed',zoom>1)
+ $('reset').textContent=Math.round(zoom*100)+'%'
+ $('less').disabled=zoom<=1
+ $('more').disabled=zoom>=4
+}
+function magnify(a,dx=0,dy=0){
+ const scale=clamp(a,1,4),q=scale/zoom
+ x=dx+(x-dx)*q;y=dy+(y-dy)*q
+ zoom=scale;position()
+}
+function home(){magnify(1)}
+function render(){
+ const sample=samples[book],v=views[view]
+ const frame=i=>captures[sample.n+'/'+v[0]+'-'+(i*25)].file
+ mark(books,book);mark(options,view);mark(phases,step)
+ phases.forEach((b,i)=>{b.querySelector('img').src=frame(i)})
+ picture.src=frame(step)
+ picture.alt=sample.n+' 页书样，'+v[1]+' '+step*25+'%'
+ $('state').textContent=v[1]+'　'+step*25+'%'
+ $('spec').innerHTML='<span class="measure">'+sample.size+'　·　</span>'+sample.n+' 页'
+ legend()
+ $('note').textContent=({
+   top:'从上方检查两侧书板和书脊。切换进度时，注意书沟位置是否稳定，活动页是否穿入纸叠。',
+   side:'固定侧视方向，对照纸页抬起和落下时的边缘轮廓。镜头为伸出的纸页预留了空间。',
+   oblique:'俯仰角 −34°，水平旋转 42°。对照书板、弯起的纸角和投影，观察封壳有没有跟着纸页移动。',
+   joint:'镜头对准装订线，放大中央接缝。检查两叠纸页和活动页的连接，以及书板转向书脊的弧度。'
+ })[v[0]]||sample.note
+ $('topic').textContent='观察要点'
+ $('prev').disabled=step===0
+ $('next').disabled=step===4
+ position()
+}
+function jump(i){step=clamp(i,0,4);render()}
+$('prev').onclick=()=>jump(step-1)
+$('next').onclick=()=>jump(step+1)
+$('reset').onclick=home
+$('less').onclick=()=>magnify(zoom-.5)
+$('more').onclick=()=>magnify(zoom+.5)
+window.onresize=position
+document.addEventListener('keydown',e=>{
+ if(e.ctrlKey||e.metaKey||e.altKey||e.isComposing)return
+ if(e.key.toLowerCase()==='s'){e.preventDefault();if(!e.repeat)$('toggleRoots').click();return}
+ const actions={ArrowLeft:()=>jump(step-1),ArrowRight:()=>jump(step+1),Home:()=>jump(0),End:()=>jump(4),Escape:home,'0':home,'=':()=>magnify(zoom+.5),'-':()=>magnify(zoom-.5)}
+ if(Object.hasOwn(actions,e.key)){e.preventDefault();actions[e.key]()}
+})
+let drag
+screenBox.onpointerdown=e=>{
+ if(!e.isPrimary||e.button)return
+ drag={id:e.pointerId,x:e.clientX,y:e.clientY,px:x,py:y,moved:false}
+ screenBox.setPointerCapture(e.pointerId)
+}
+screenBox.onpointermove=e=>{
+ if(!drag||drag.id!==e.pointerId)return
+ const dx=e.clientX-drag.x,dy=e.clientY-drag.y
+ if(Math.hypot(dx,dy)>4)drag.moved=true
+ if(drag.moved&&zoom>1){
+   screenBox.classList.add('dragging')
+   x=drag.px+dx;y=drag.py+dy;position()
+ }
+}
+function end(){drag=undefined;screenBox.classList.remove('dragging')}
+screenBox.onpointercancel=end
+screenBox.onlostpointercapture=end
+screenBox.onpointerup=e=>{
+ if(!drag||drag.id!==e.pointerId)return
+ if(!drag.moved){
+   const box=screenBox.getBoundingClientRect()
+   if(zoom>1)home()
+   else magnify(2.25,e.clientX-box.left-box.width/2,e.clientY-box.top-box.height/2)
+ }
+ end()
+}
+render()
+</script>
+</body>
+</html>

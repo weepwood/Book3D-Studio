@@ -10,6 +10,7 @@ on:
       - 'src/editor/settings.ts'
       - 'src/core/stackGeometry.ts'
       - 'src/core/book.ts'
+      - 'src/core/coverArt.ts'
       - 'src/core/readingCamera.ts'
       - 'src/core/runtime.ts'
       - 'scripts/matched-visual.mjs'

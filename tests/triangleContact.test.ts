@@ -3,6 +3,15 @@ import { Triangle,Vector3 } from 'three'
 import { triangleContact } from '../src/core/triangleContact'
 const tri=(...p:number[][])=>new Triangle(...p.map(v=>new Vector3(...v)) as [Vector3,Vector3,Vector3])
 const a=tri([0,0,0],[2,0,0],[0,2,0])
+it('distinguishes a near miss at an acute paper cut from an actual overlap in both orders',()=>{
+  const left=tri([-3.70674396,0,.00079481],[-2.78005791,0,.00059610],[-2.78089023,0,.05175329])
+  const right=tri([-2.78087115,0,.05175329],[-.00120473,0,.10232294],[-.00269985,0,.15346691])
+  for(const [x,y] of [[left,right],[right,left]])expect(triangleContact(x,y,1e-6)).toBe('none')
+  right.a.copy(left.c)
+  for(const [x,y] of [[left,right],[right,left]])expect(triangleContact(x,y,1e-6)).toBe('touch')
+  right.a.add(new Vector3(-.0001,0,-.00004))
+  for(const [x,y] of [[left,right],[right,left]])expect(triangleContact(x,y,1e-6)).toBe('coplanar')
+})
 it('distinguishes crossing, coplanar overlap, shared edge and separation',()=>{
  expect(triangleContact(a,tri([.5,.5,-1],[.5,.5,1],[.5,1,0]))).toBe('penetration')
  expect(triangleContact(a,tri([.2,.2,0],[1,.2,0],[.2,1,0]))).toBe('coplanar')

@@ -1,3 +1,4 @@
+import {coverSurface,paintCoverImage,type CoverFace} from './coverArt'
 import {applyFinish,stockMap} from './coverFinish'
 import * as T from 'three'
 import type { BookConfig } from './schema'
@@ -22,34 +23,21 @@ const texture = (canvas: HTMLCanvasElement) => {
   t.colorSpace = T.SRGBColorSpace; t.anisotropy = 8
   return t
 }
-function canvas(w:number,h:number) {
-  const el=document.createElement('canvas'); el.width=w;el.height=h
-  const ctx=el.getContext('2d'); if(!ctx) throw new Error('Canvas unavailable')
-  return {el,ctx}
-}
-export function cover(c:BookConfig,face:'cover'|'back'|'spine'='cover',plate=false,onError?:()=>void) {
-  const width=face==='spine'?Math.max(64,Math.round(1024*c.thickness/c.height)):1024
-  const {el,ctx}=canvas(width,face==='spine'?1024:Math.round(1024*c.height/c.width))
-  ctx.fillStyle=plate?'#00ff00':c.coverColor;ctx.fillRect(0,0,el.width,el.height)
-  const pigment=plate?'#0080ff':c.inkColor
-  if(face==='cover'){
-  const s=el.width/768
-  ctx.strokeStyle=pigment;ctx.lineWidth=2;ctx.strokeRect(42*s,42*s,el.width-84*s,el.height-84*s)
-  ctx.fillStyle=pigment;ctx.textAlign='center'
-  ctx.font=(21*s)+'px sans-serif';ctx.fillText(c.subtitle,el.width/2,el.height*.18,el.width-130*s)
-  ctx.font='bold '+(78*s)+'px Georgia, serif'
-  const words=c.title.split(/\s+/);let lines:string[]=[],line=''
-  for(const word of words){const next=line?line+' '+word:word;if(line && ctx.measureText(next).width>el.width-140*s){lines.push(line);line=word}else line=next}
-  if(line)lines.push(line);lines=lines.slice(0,6)
-  lines.forEach((s2,i)=>ctx.fillText(s2,el.width/2,el.height*.46+(i-(lines.length-1)/2)*85*s,el.width-140*s))
-  ctx.font=(20*s)+'px sans-serif';ctx.fillText(c.author,el.width/2,el.height*.84,el.width-130*s)
-  }else{ctx.fillStyle=pigment;ctx.textAlign='center';ctx.textBaseline='middle';if(face==='spine'){ctx.translate(el.width/2,el.height/2);ctx.rotate(-Math.PI/2);ctx.font='bold '+Math.min(56,el.width*.62)+'px Georgia';ctx.fillText(c.spineText||c.title,0,0,el.height*.85);ctx.setTransform(1,0,0,1,0,0)}else{ctx.font='38px Georgia';ctx.fillText(c.backText,el.width/2,el.height*.5,el.width*.86)}}
+export function cover(c:BookConfig,face:CoverFace='cover',plate:boolean|'foil'=false,onError?:()=>void){
+  const el=coverSurface(c,face,plate)
   const map=texture(el)
   if(plate){map.colorSpace=T.NoColorSpace;return map}
-  const image=c[face+'Image' as 'coverImage'|'backImage'|'spineImage']
-  const zoom=c[face+'Zoom' as 'coverZoom'|'backZoom'|'spineZoom'],x=c[face+'X' as 'coverX'|'backX'|'spineX'],y=c[face+'Y' as 'coverY'|'backY'|'spineY']
+  const image=c[`${face}Image`]
   if(image){
-    const img=new Image();if(onError)img.onerror=onError;img.onload=()=>{if(map.userData.disposed)return;const ratio=Math.max(el.width/img.width,el.height/img.height)*zoom;const w=img.width*ratio,h=img.height*ratio;ctx.drawImage(img,(el.width-w)*(1+x)/2,(el.height-h)*(1+y)/2,w,h);map.needsUpdate=true;map.userData.invalidate?.()};img.src=image
+    const img=new Image()
+    if(onError)img.onerror=onError
+    img.onload=()=>{
+      if(map.userData.disposed)return
+      paintCoverImage(el,c,face,img)
+      map.needsUpdate=true
+      map.userData.invalidate?.()
+    }
+    img.src=image
   }
   return map
 }
@@ -213,7 +201,7 @@ export function createBook(c:BookConfig, invalidate:()=>void,warm?:(texture:T.Te
   const updateAppearance=(next:BookConfig)=>{
     const previous=current;current=next;pages.update(next)
     if(leafCount(previous)!==leafCount(next)||previous.coverFlex!==next.coverFlex||previous.pageCoupling!==next.pageCoupling){const angle=last;last=-1;setOpening(angle)}
-    const keys=['coverColor','inkColor','title','subtitle','author','finish'] as const
+    const keys=['coverColor','inkColor','ornament','title','subtitle','author','finish'] as const
     const common=keys.some(k=>previous[k]!==next[k])
     for(const [face,mat] of faces){
       const fields=([face+'Image',face+'Zoom',face+'X',face+'Y',face+'Text'] as (keyof BookConfig)[])

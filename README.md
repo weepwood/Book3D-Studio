@@ -1,14 +1,40 @@
 # Book3D Studio
 
-在浏览器里编辑封面、书脊和内页，预览翻页并导出 PNG。默认使用从 weepwood.github.io 提取的阅读器。模型、贴图和原书演示资源随项目提供，来源及适配说明见[原版阅读器](docs/original-reader.md)。
+[打开工作台](https://weepwood.github.io/Book3D-Studio/) · [下载稳定版](https://github.com/weepwood/Book3D-Studio/releases/latest) · [更新日志](CHANGELOG.md) · [问题跟踪](https://github.com/weepwood/Book3D-Studio/issues)
+
+在浏览器里编辑封面、书脊和内页，预览翻页并导出 PNG。工作台复用本地阅读器的渲染环境和封面材质，书板、书脊、书芯与活动纸页由项目尺寸共同生成。独立演示保留原书的模型与翻页方式。详见[原版阅读器](docs/original-reader.md)、[翻页与装订验证](docs/studio-binding.md)和[迭代方案](docs/studio-iteration.md)。
 
 ## 运行和验证
 
 使用 Node.js 22，运行 `npm ci` 和 `npm run dev`。首页打开编辑器，`/press/index.html` 展示原书，`/?legacy` 用于旧引擎回归测试。生产构建使用 `npm run build`。
 
-单元测试使用 `npm test`。安装 Playwright Chromium 后，使用 `npm run test:browser -- original-reader.spec.ts` 检查默认阅读器。下文 V0.8 的几何诊断说明适用于旧引擎。
+运行 `npm test` 执行单元测试。安装 Playwright Chromium 后，运行 `npm run test:browser -- studio-motion studio-view original-reader` 检查默认工作台、翻页操作与原书演示。运行 `npm run test:binding` 扫描装订、穿插与相机构图，`npm run test:binding:stress` 追加固定种子的长时检查。下文 V0.8 的几何诊断说明适用于旧引擎。
 
-## V0.8.0 · 三维几何可靠性（发布候选）
+复查生产分包时，先构建，再执行 `BOOK3D_PREVIEW=1 npm run test:browser -- original-reader studio-view studio-motion`。需要开发服务器源码的旧引擎测试继续使用默认命令。
+
+保持本机开发服务运行，按需选择以下检查。切换到生产预览、按键响应和长书缓存的命令见[工作台验证步骤](docs/studio-binding.md#如何复验)。
+
+| 目标 | 命令 |
+| --- | --- |
+| 浏览 120 张定位帧 | 运行 `npm run inspect:binding`，打开 `test-results/studio-poses/index.html`，按 `S` 切换装订线 |
+| 检查透明图的书脊和纸根 | `npm run inspect:binding -- --seams` 检查开合、翻页和整叠跳转，`npm run inspect:binding -- --pickup` 检查按住纸页时的弯曲和反翻 |
+| 检查实际抓住的点 | `npm run bench:drag`。加 `-- --angles` 比较 11 种视角，或加 `-- --dense` 逐像素检查大斜角 |
+| 复测抬角和松手 | `npm run bench:drag -- --hover`、`npm run bench:drag -- --release`，后者可加 `--touch` 模拟单指 |
+| 测量首次加载和翻页 | `npm run bench:load`、`npm run bench:studio`、`npm run bench:held` 分别记录启动、自动翻动和手持拖动 |
+| 复现开书后立即翻页 | `npm run bench:opening` 测开书、点击下一页、按右方向键，附加 `-- --stalls` 模拟慢帧 |
+| 检查传给显卡的网格 | `npm run bench:buffers` 统计上传字节并回读数据。耗时测量另行执行 |
+
+## 工作台阅读
+
+打开书籍后可点击纸面、拖动页角或使用左右方向键。拖动中按 Esc 可以取消。书页已在运动时可重新抓取，连续跳转会先让正在翻动的纸落稳。下方页码跟随实际显示的纸面。旋转检查后回到翻页模式可恢复之前的阅读构图。开启系统的减少动态效果选项后，自动开合和翻页直接到位。
+
+支持 2 至 40 个印刷面。每张纸有正反两面，前后各有一张环衬。可导入本地图片，未提供图像的纸面使用扉页及六组循环图文样稿。厚度可自动估算或手动指定。当前模型按装订截面和纸张弧长计算形变，尚未验证所有连续动作下的接触。PNG 可选透明背景，最长边为 4096 像素。
+
+## v0.10.0 · 连续翻页与装订
+
+本版整合默认阅读器、工作台与装订模型。可从 [2 至 40 页的翻页复验](docs/studio-binding.md)查看实测数据、复现步骤和验证边界。[独立试验版](https://weepwood.github.io/Book3D-Studio/preview/) 保留 v0.9.0-preview.1 及其隔离的本地存储。
+
+## V0.8.0 · 旧引擎的三维几何诊断
 - 默认几何修复受书芯支撑时的后封面局部穿透，保留装订根部与书芯厚度。
 - 新增 AABB/BVH 实际变形网格检测、穿透/共面/正常支撑分类、实体包含与非邻接自碰撞诊断。
 - 可选实验模式包含几何反馈、线性轨迹扫掠及独立 Worker；正常渲染不启动 Worker。
@@ -86,7 +112,7 @@ GitHub Pages：在 Settings → Pages → Build and deployment 中选择 GitHub 
 
 日常 CI 仅测试和构建（含类型检查）；高风险渲染及导出改动专项验证；正式发布完整浏览器验收。
 
-当前限制：前后封面均为独立五节蒙皮，后封面幅度为适配值；书芯为两组动态厚度页块，逐页变形已实现但未模拟完整装订物理；未实现通用网页嵌入导出，JSON 仅可重新导入本工作台；PNG 含场景背景；尚未完成真实设备视觉校准。
+以下记录保留旧引擎的历史设计。当前默认阅读器的实现与限制见[翻页与装订验证](docs/studio-binding.md)。项目 JSON 可重新导入本工作台，暂未提供通用网页嵌入导出。
 
 翻页专项浏览器测试：安装 Chromium（`npx playwright install chromium`）后运行 `npm run test:browser`。仅核心翻页文件变化时额外触发 Reader smoke，不影响普通文档 PR。
 
