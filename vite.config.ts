@@ -2,6 +2,13 @@ import {defineConfig} from 'vite'
 export default defineConfig({
   base:'./',
   build:{
+    modulePreload:{
+      // WebKit can reuse a failed modulepreload after reload. Let import()
+      // request the optional legacy graph so a retry really fetches it.
+      resolveDependencies(file,deps,{hostType}){
+        return hostType==='js'&&/(^|\/)runtime-/.test(file)?[]:deps
+      }
+    },
     rollupOptions:{
       output:{
         manualChunks(id){

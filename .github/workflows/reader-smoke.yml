@@ -70,7 +70,10 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npx playwright install --with-deps chromium
       - run: npm run test:binding
+      - run: npm run build
       - run: npm run test:browser -- browser-tests/original-reader.spec.ts browser-tests/studio-view.spec.ts
+        env:
+          BOOK3D_PREVIEW: '1'
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

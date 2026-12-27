@@ -28,11 +28,25 @@ test('原版书本在 Studio 内独立运行并同步页码',async({page})=>{
 test('旧版渲染器单独加载，分包不可用时能重新加载',async({page})=>{
   const errors:string[]=[]
   page.on('pageerror',error=>errors.push(error.message))
-  await page.route(legacyScript,route=>route.abort())
+  let offline=true,unavailable=0
+  const retry=page.getByRole('button',{name:'重新加载'})
+  await page.route(legacyScript,route=>{
+    if(offline)return route.abort()
+    unavailable++
+    return route.fulfill({status:503,headers:{'cache-control':'no-store'},body:'Temporary failure'})
+  })
   await page.goto('/?legacy')
   await expect(page.getByRole('alert')).toContainText('旧版阅读器加载失败')
+  // The production build used to preload failed chunks, leaving WebKit
+  // with the same error on reload even after the connection recovered.
+  const hints=await page.locator('link[rel="modulepreload"]').evaluateAll(links=>links.map(link=>(link as HTMLLinkElement).href))
+  expect(hints.filter(href=>legacyScript.test(href))).toEqual([])
+  offline=false
+  await retry.click()
+  await expect.poll(()=>unavailable).toBeGreaterThan(0)
+  await expect(page.getByRole('alert')).toContainText('旧版阅读器加载失败')
   await page.unroute(legacyScript)
-  await page.getByRole('button',{name:'重新加载'}).click()
+  await retry.click()
   await expect(page.locator('.canvas-host canvas').first()).toBeVisible({timeout:25000})
   await expect(page.locator('iframe')).toHaveCount(0)
   expect(errors).toEqual([])
