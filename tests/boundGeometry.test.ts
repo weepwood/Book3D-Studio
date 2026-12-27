@@ -6,7 +6,7 @@ import {defaults,type BookConfig} from '../src/core/schema'
 import {LeafMotion} from '../src/core/bound/motion'
 import {makeJacket} from '../src/core/bound/jacket'
 import {blockRows,blockSlot,makeBlock} from '../src/core/bound/block'
-import {bindingSection,arcLength,COLUMNS,hingePoint,layerDepth,traceSheet} from '../src/core/bound/section'
+import {bindingSection,arcLength,COLUMNS,hingePoint,layerDepth,traceSheet,type Section,type Span} from '../src/core/bound/section'
 import {scanMeshContacts} from '../src/core/meshContacts'
 import {containmentProbe,selfContactProbe,weldedTopology} from '../src/core/solidContacts'
 
@@ -42,6 +42,26 @@ function edgeOrientation(block:ReturnType<typeof makeBlock>,rows:number){
   }
 }
 
+// Two-row stacks share the sewn line with the thirteen-row moving leaf.
+// Check *every* final Float32 root after the length constraints, including
+// vertices between the endpoints of the neighbouring stack's long edge.
+function checkRoots(b:Section,spans:Span[],i:number,position:Float32Array,rows:number){
+  const {lo,hi}=spans[i]
+  if(lo!==(i?spans[i-1].hi:0)||hi<=lo||(i===spans.length-1&&hi!==b.leaves))
+    throw Error('Gap or overlap in material at span '+i)
+  for(let side=0;side<2;side++){
+    const layer=side?hi:lo
+    const depth=b.stock-layer*b.sheet
+    const x=Math.fround(-depth*b.sin),z=Math.fround(depth*b.cos)
+    for(let row=0;row<rows;row++){
+      const j=3*COLUMNS*(side*rows+row)
+      const y=Math.fround((row/(rows-1)-.5)*b.pageHeight)
+      if(position[j]!==x||position[j+2]!==z||!(Math.abs(position[j+1]-y)<1e-6))
+        throw Error('Unsewn layer '+layer+' at row '+row+' of '+rows)
+    }
+  }
+}
+
 function inspect(c:BookConfig,motion:LeafMotion){
   const section=bindingSection(c,motion.opening,motion.split)
   const jacket=makeJacket()
@@ -51,6 +71,7 @@ function inspect(c:BookConfig,motion:LeafMotion){
     const rows=blockRows[blockSlot(i,spans.length)]
     const block=makeBlock(rows)
     block.update(section,span)
+    checkRoots(section,spans,i,block.position,rows)
     edgeOrientation(block,rows)
     meshes.push({name:'paper '+i,geometry:geometry(block),active:true})
   })
@@ -153,6 +174,18 @@ describe('embedded binding solids',()=>{
   it('checks a partial opening with a thick held packet',()=>{
     inspect({...defaults,pageCount:40,thickness:80,width:90,boardThickness:.8,pageInset:4,pageCoupling:0},new LeafMotion(40,10,119))
   },20000)
+  it('catches a displaced middle root even when the two seam endpoints match',()=>{
+    const m=new LeafMotion(12,3,180)
+    m.sync(12,4,180,.85)
+    m.turn!.p=.5
+    const b=bindingSection({...defaults,pageCount:12},1,m.split)
+    const spans=m.spans(0),rows=blockRows[1],block=makeBlock(rows)
+    block.update(b,spans[1])
+    checkRoots(b,spans,1,block.position,rows)
+    const middle=3*COLUMNS*Math.floor(rows/2)
+    block.position[middle]+=.001
+    expect(()=>checkRoots(b,spans,1,block.position,rows)).toThrow('Unsewn layer')
+  })
   it('keeps the common root sewn and the internal faces apart at lift-off and landing',()=>{
     const c={...defaults,pageCount:40,width:90,height:120,thickness:80,boardThickness:.8,
       pageCurl:1,pageCorner:1,pageCoupling:0,spineStyle:'square' as const}
@@ -226,6 +259,20 @@ describe('embedded binding solids',()=>{
 })
 
 
+function contactRun(c:BookConfig){
+  let frames=0,pairs=0
+  return {
+    verify(m:LeafMotion){
+      try{pairs+=inspect(c,m);frames++}
+      catch(error){
+        console.error({frame:frames,split:m.split,opening:m.opening,spans:m.spans(c.pageCoupling)})
+        throw error
+      }
+    },
+    report(){console.log({frames,interMeshCandidates:pairs})}
+  }
+}
+
 // npm run test:binding adds the slower bidirectional sweep. The same
 // deformation buffers and winding are used for visible and shadow passes.
 if(import.meta.env.MODE==='sweep'){
@@ -234,14 +281,7 @@ if(import.meta.env.MODE==='sweep'){
       const c={...defaults,cornerRadius:4,pageCurl:1,pageCorner:1,pageCoupling:0,...sample}
       const n=Math.ceil(c.pageCount/2)
       it('sweeps '+[c.width,c.height,c.thickness,c.pageCount].join('/'),async()=>{
-        let total=0,frames=0
-        const verify=(m:LeafMotion)=>{
-          try{total+=inspect(c,m);frames++}
-          catch(error){
-            console.error({frame:frames,split:m.split,opening:m.opening,spans:m.spans(c.pageCoupling)})
-            throw error
-          }
-        }
+        const {verify,report}=contactRun(c)
         for(const start of new Set([0,Math.floor(n/2),n])){
           // Let the test process report progress during expensive BVH scans.
           await new Promise(resolve=>setTimeout(resolve,0))
@@ -260,7 +300,7 @@ if(import.meta.env.MODE==='sweep'){
           const hover=new LeafMotion(c.pageCount,start,180)
           hover.hint(1,.95,.18);hover.tick(.35,.85);verify(hover)
         }
-        console.log({frames,interMeshCandidates:total})
+        report()
       },90000)
     }
   })
@@ -276,14 +316,7 @@ if(import.meta.env.MODE==='stress'){
     const c={...defaults,cornerRadius:4,pageCurl:1,pageCorner:1,pageCoupling:0,...sample}
     const n=Math.ceil(c.pageCount/2)
     it('scans lift-off and landing for '+[c.width,c.height,c.thickness,c.pageCount].join('/'),async()=>{
-      let pairs=0,frames=0
-      const verify=(m:LeafMotion)=>{
-        try{pairs+=inspect(c,m);frames++}
-        catch(error){
-          console.error({frame:frames,opening:m.opening,spans:m.spans(c.pageCoupling)})
-          throw error
-        }
-      }
+      const {verify,report}=contactRun(c)
       for(const delta of [1e-9,1e-7,5e-6,1e-4,1e-3,.005]){
         await new Promise(resolve=>setTimeout(resolve,0))
         for(const p of [delta,1-delta]){
@@ -301,7 +334,48 @@ if(import.meta.env.MODE==='stress'){
           }
         }
       }
-      console.log({frames,interMeshCandidates:pairs})
+      report()
+    },90000)
+    // Exercise the actual motion controller. Assigning progress directly
+    // misses the residual corner lift on a quick grab and the braking
+    // curve between cancelling, catching the sheet and releasing again.
+    it('checks a lifted corner through regrip and closing for '+[c.width,c.height,c.thickness,c.pageCount].join('/'),async()=>{
+      const {verify,report}=contactRun(c)
+      const duration=.6
+      for(const dir of [1,-1])for(const grip of [-1,1]){
+        await new Promise(resolve=>setTimeout(resolve,0))
+        const start=dir>0?0:n,end=start+dir
+        const m=new LeafMotion(c.pageCount,start,180)
+        m.hint(dir,grip,.18)
+        m.tick(.4,duration)
+        verify(m)
+        m.hint(dir,grip,0)
+        expect(m.grab(dir,grip)).toBe(true)
+        const scrub=(p:number)=>m.scrub(dir===1?p:1-p,4*dir)
+        const advance=(dt:number,slow=false)=>{m.stepFrame(dt,duration,slow);verify(m)}
+        for(const p of [.00001,.04,.32,.72,.91]){
+          scrub(p)
+          advance(1/120)
+        }
+        expect(m.release(true,duration)).toBe(start)
+        for(let i=0;i<6;i++)advance(1/30)
+        expect(m.pause()).toBe(true)
+        verify(m)
+        expect(m.grab(-dir,-grip)).toBe(true)
+        scrub(.4)
+        verify(m)
+        expect(m.release(false,duration)).toBe(end)
+        for(let i=0;i<2;i++)advance(.04)
+        m.sync(c.pageCount,dir===1?n:0,180,duration)
+        advance(.05)
+        m.sync(c.pageCount,start,0,duration)
+        for(let i=0;m.busy&&i<48;i++){
+          if(i%12===0)await new Promise(resolve=>setTimeout(resolve,0))
+          advance(i%3===0?.19:.04,true)
+        }
+        expect(m).toMatchObject({opening:0,settled:start,target:start,busy:false})
+      }
+      report()
     },90000)
   }
   let seed=7632
@@ -354,10 +428,10 @@ if(import.meta.env.MODE==='stress'){
       console.log({start,interMeshCandidates:pairs})
     },90000)
   }
-  it('keeps both cut edges wound across a second seed of 100,000 poses',async()=>{
+  it('keeps both cut edges wound and material roots sewn across 100,000 poses',async()=>{
     seed=92467
     const blocks=blockRows.map(n=>makeBlock(n))
-    let edgeTriangles=0
+    let edgeTriangles=0,rootVertices=0
     for(let i=0;i<100000;i++){
       if(i%1000===0)await new Promise(resolve=>setTimeout(resolve,0))
       const {c,m,mode}=generate()
@@ -367,11 +441,15 @@ if(import.meta.env.MODE==='stress'){
         const slot=blockSlot(j,spans.length)
         const block=blocks[slot]
         block.update(b,spans[j])
-        try{edgeOrientation(block,blockRows[slot])}
+        try{
+          edgeOrientation(block,blockRows[slot])
+          checkRoots(b,spans,j,block.position,blockRows[slot])
+        }
         catch(error){console.error({i,j,mode,c,m});throw error}
         edgeTriangles+=4*(COLUMNS-1)
+        rootVertices+=2*blockRows[slot]
       }
     }
-    console.log({poses:100000,edgeTriangles})
+    console.log({poses:100000,edgeTriangles,rootVertices})
   },180000)
 }
