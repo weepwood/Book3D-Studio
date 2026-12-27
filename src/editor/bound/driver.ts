@@ -1,3 +1,4 @@
+import {installReceiver} from './receiver'
 import {installInput,type Host} from './input'
 import {alignCamera,fitBook,measureViewport,placeBook,tableZ} from './framing'
 import type * as T from 'three'
@@ -30,6 +31,7 @@ export class StudioDriver{
   private book:T.Group
   private blocks:ReturnType<typeof paperMesh>[]=[]
   private cache:PageCache
+  private receiver?:ReturnType<typeof installReceiver>
   private floor?:T.Mesh<T.BufferGeometry,T.ShadowMaterial>
   private lights:{light:T.DirectionalLight,intensity:number}[]=[]
   private input?:ReturnType<typeof installInput>
@@ -143,6 +145,7 @@ export class StudioDriver{
       const m=(obj as T.Mesh).material as T.ShadowMaterial
       if(m?.isShadowMaterial){
         this.floor=obj as T.Mesh<T.BufferGeometry,T.ShadowMaterial>
+        this.receiver=installReceiver(this.floor,this.pivot)
       }
     })
   }
@@ -207,6 +210,7 @@ export class StudioDriver{
       // perspective its incline follows the book, keeping it close to the
       // spine without cutting across the jacket on an orbit or a zoom.
       this.pivot.updateMatrix()
+      this.receiver?.(b)
       const plane=this.floor.parent
       const angle=this.pivot.rotation
       plane.rotation.set(fixed?0:Math.max(-.32,Math.min(.32,angle.x*.95)),
@@ -231,7 +235,7 @@ export class StudioDriver{
       support(this.cover.root.children[0])
       for(const block of this.blocks)if(block.mesh.visible)support(block.mesh)
       const {x:px,y:py}=this.pivot.position
-      plane.position.set(px,py,tableZ+(low-.55)/n[10])
+      plane.position.set(px,py,tableZ+(low-.38)/n[10])
     }
     this.resolution.apply(gl,time,dt,this.motion.travelling)
     gl.render(scene,camera)
