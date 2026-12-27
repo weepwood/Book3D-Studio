@@ -16,7 +16,7 @@
     "bench:resources": "node scripts/studio-resources.mjs",
     "inspect:binding": "node scripts/studio-poses.mjs",
     "test:binding": "vitest run --mode sweep tests/boundGeometry.test.ts tests/boundFraming.test.ts",
-    "test:binding:stress": "vitest run --mode stress tests/boundGeometry.test.ts",
+    "test:binding:stress": "vitest run --mode stress tests/boundGeometry.test.ts tests/boundProfiles.test.ts",
     "preview": "vite preview",
     "test:browser": "playwright test"
   },
