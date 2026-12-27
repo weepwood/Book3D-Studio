@@ -247,6 +247,17 @@ describe('embedded binding solids',()=>{
       }
     }
   },20000)
+  it('clears the receiving stack while it is still curving around a wide hinge',()=>{
+    const c={...defaults,width:250,height:270,pageCount:40,pageInset:3,coverFlex:1,
+      thickness:80,boardThickness:2,pageCurl:1,pageCorner:1}
+    for(const dir of [1,-1])for(const [start,u,d] of [[10,.63,.52],[10,.5,.52],[12,.59,.54]]){
+      const m=new LeafMotion(c.pageCount,dir>0?start:20-start,180)
+      expect(m.grab(dir,-1)).toBe(true)
+      grabPath(c,m,u,(x,_y,z)=>20*x+dir*15*z,180)
+      m.scrub(dir>0?d:1-d,0)
+      inspect(c,m)
+    }
+  },20000)
   it('holds the lifted sheet and restores its complete mesh on a round trip',()=>{
     for(const dir of [1,-1])for(const hand of [1,-1]){
       const c={...defaults,width:90,height:120,thickness:80,pageCount:40,pageCorner:1,pageCurl:1}

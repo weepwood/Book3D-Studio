@@ -129,6 +129,10 @@ function pressedSheet(b:Section,span:Span,boundary:number,row:number,angle:numbe
   // The fold is tied to the free length of the material beyond the
   // hinge. Broaden it on thicker stock to keep both cuts facing out.
   const reach=Math.max(.32+11*b.sheet/b.length,(b.length*pressure.u-hinge)/(b.length-hinge))
+  // At mid-turn the receiving stack can still be rounding the spine.
+  // Ease into the opposite bend over at least half the core thickness,
+  // even when the finger shortens the free lever on a very thick book.
+  const ramp=Math.max(.12,b.halfCore/(reach*(b.length-hinge)))
   // The shortening of the projected sheet is quadratic in the angle.
   // Blend the first bending mode into an open arc as the edge rises.
   const unfurl=smooth((d-.18)/.26)
@@ -143,7 +147,7 @@ function pressedSheet(b:Section,span:Span,boundary:number,row:number,angle:numbe
   // cut edge. The residual layer-specific camber decays as (1-weight)^3.
   const align=weight*(1-weight)*(2-weight)
   const curve=(t:number)=>{
-    const x=clamp01(t/reach),root=smooth(x/.12)
+    const x=clamp01(t/reach),root=smooth(x/ramp)
     const wave=unfurl<1?Math.sin(2*Math.PI*x)*(1-unfurl):0
     const bow=unfurl?wave+Math.cos(Math.PI*Math.min(1,1.16*x))*root*unfurl:wave
     return amplitude*bow-delay*root+weight*((crown?crownSlope(crown,t):0)+
