@@ -2,6 +2,7 @@
 // indexed rendering surface, independently of the gesture predictor.
 import assert from 'node:assert/strict'
 import {openBrowser,url} from './studio-browser.mjs'
+import {observeRelease,releaseTrial,releaseSummary} from './studio-release.mjs'
 
 const cases={
   standard:[{},.70,.5],
@@ -12,6 +13,9 @@ const cases={
   angle:[{yaw:10,pitch:5},.73,.5]
 }
 const hover=process.argv.includes('--hover')
+const release=process.argv.includes('--release')
+const touch=process.argv.includes('--touch')
+if(hover&&release||touch&&!release)throw Error('请分别运行 --hover、--release 或 --release --touch')
 const raised={pageHover:1,pageCorner:1}
 const corners={
   lower:[{},.82,.735],
@@ -118,15 +122,16 @@ async function cornerDrag(frame,move,ix,dir,initial){
     points:{initial,down,moved,still,far,back}}
 }
 
-async function exercise(browser,label,dir,cfg,x,y,zoom){
+async function exercise(browser,label,dir,cfg,x,y,zoom,size=viewport){
   const start=cfg.pageCount===2?+(dir<0):Math.floor((cfg.pageCount||12)/4)
-  const page=await browser.newPage({viewport,deviceScaleFactor:1})
+  const page=await browser.newPage({viewport:size,deviceScaleFactor:1})
   const errors=[]
   page.on('pageerror',e=>errors.push(e.message))
   try{
     await page.addInitScript(c=>{
       if(window===top)localStorage.setItem('book3d.config',JSON.stringify(c))
     },{version:1,ornament:true,opening:180,pageIndex:start,pageDuration:.3,...(hover?{}:{pageHover:0}),...cfg})
+    if(release)await page.addInitScript(observeRelease)
     await page.goto(url.href)
     await page.frameLocator('iframe').locator('canvas').first().waitFor()
     await page.locator('.original-status').waitFor({state:'hidden'})
@@ -140,13 +145,18 @@ async function exercise(browser,label,dir,cfg,x,y,zoom){
     }
     const ix=Math.round(rect.width*(dir===1?x:1-x)),iy=Math.round(rect.height*y)
     const move=x=>page.mouse.move(rect.x+x,rect.y+iy)
-    await move(ix)
+    if(!touch)await move(ix)
     if(hover)await frame.waitForFunction(()=>window.studioDriver.book.children.some(o=>o.visible&&o.userData.span?.lift))
     await idle()
     const actual=await frame.evaluate(identify,[ix,iy])
     assert.equal(actual.face,+(dir<0))
     assert.equal(actual.start,start)
     assert.ok(Math.abs(actual.zoom-zoom)<1e-5)
+    if(release){
+      const strokes=await releaseTrial({page,frame,rect,ix,iy,dir,start,idle,touch})
+      assert.deepEqual(errors,[])
+      return {label,dir,ix,iy,viewport:size,...actual,strokes}
+    }
     const initial=hover&&await frame.evaluate(()=>window.sampleHold(true))
     if(hover)assert.ok(Math.hypot(initial.x-ix,initial.y-iy)<.01,'抓取点与鼠标起点不符')
     await page.mouse.down()
@@ -171,15 +181,22 @@ function summarize(trials){
 const browser=await openBrowser()
 try{
   const trials=[]
-  for(const [label,[cfg,x,y]] of Object.entries(hover?corners:cases)){
+  if(release){
+    const sizes=[{width:320,height:700},{width:390,height:844}]
+    if(!touch)sizes.push(viewport)
+    for(const size of sizes)for(const zoom of [1,3])for(const dir of [1,-1]){
+      const cfg={pitch:5,yaw:dir*38-28}
+      trials.push(await exercise(browser,'angle',dir,cfg,.73,.5,zoom,size))
+    }
+  }else for(const [label,[cfg,x,y]] of Object.entries(hover?corners:cases)){
     for(const zoom of hover?[1]:[1,3])for(const dir of [1,-1]){
       trials.push(await exercise(browser,label,dir,cfg,x,y,zoom))
     }
   }
   const max=k=>+Math.max(...trials.map(t=>t[k])).toFixed(4)
-  const results=hover?{grips:trials.length,maxDownPx:max('downPx'),maxDownFrames:max('downFrames'),
+  const results=release?releaseSummary(trials,touch):hover?{grips:trials.length,maxDownPx:max('downPx'),maxDownFrames:max('downFrames'),
     maxStopPx:max('stopPx'),maxStopFrames:max('stopFrames'),maxReturnPx:max('returnPx')}:
     {regular:summarize(trials.filter(t=>t.label!=='angle')),oblique:summarize(trials.filter(t=>t.label==='angle'))}
-  console.log(JSON.stringify({browser:browser.version(),renderer:trials[0].renderer,viewport,...results,
+  console.log(JSON.stringify({browser:browser.version(),renderer:trials[0].renderer,viewport:release?undefined:viewport,...results,
     trials:process.env.STUDIO_RAW==='1'?trials:undefined},null,2))
 }finally{await browser.close()}
