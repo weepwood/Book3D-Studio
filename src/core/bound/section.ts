@@ -50,6 +50,15 @@ export function bindingSection(c:Dimensions,opening:number,split:number){
 }
 export type Section=ReturnType<typeof bindingSection>
 
+// Section inputs are immutable snapshots. Check the two moving axes
+// first. The remaining arc lengths, depths and slopes derive from these
+// dimensions and the material settings.
+export function sameSection(a:Section|undefined,b:Section){
+  return a?.back===b.back&&a.opening===b.opening&&a.width===b.width&&a.height===b.height&&
+    a.hinge===b.hinge&&a.halfCore===b.halfCore&&a.board===b.board&&a.leaves===b.leaves&&
+    a.length===b.length&&a.pageHeight===b.pageHeight&&a.curl===b.curl&&a.corner===b.corner
+}
+
 export const HINGE_STEPS=20, BODY_STEPS=32, COLUMNS=HINGE_STEPS+BODY_STEPS+1
 // Ease out of the dense joint gradually. An immediate jump in spacing can
 // fold the first edge triangle back across a thin landscape leaf.

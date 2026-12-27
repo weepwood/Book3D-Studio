@@ -37,6 +37,7 @@ export function makeBlock(rows:number,arrays:Pick<typeof globalThis,'Float32Arra
   const reference=new Float32Array(rows>2?3*faceSize:0)
   const heights=new Float64Array(rows)
   let layout:{hinge:number,length:number,sheet:number,lo:number,hi:number}|undefined
+  let cutChanged=false
 
   // Two alternating length constraints. Twisting the leading corner moves
   // rows apart in XZ, so shorten their projected Y spacing. Then project
@@ -104,6 +105,7 @@ export function makeBlock(rows:number,arrays:Pick<typeof globalThis,'Float32Arra
     const a=arcLength(b,angle,layerDepth(b,span,span.lo))
     const d=arcLength(b,angle,layerDepth(b,span,span.hi))
     const station=(s:number,arc:number)=>s<arc?s/arc:1+(s-arc)/(b.length-arc)
+    cutChanged=false
     const zip=(base:number,reverse:boolean,at:number)=>{
       const start=reverse?COLUMNS-1:0,dir=reverse?-1:1
       let i=0,j=0
@@ -114,9 +116,15 @@ export function makeBlock(rows:number,arrays:Pick<typeof globalThis,'Float32Arra
           const left=station(uv[l*2]*b.length,a),right=station(uv[r*2]*b.length,d)
           advance=reverse?left>right:left<right
         }
-        index[at++]=base+i*2
-        index[at++]=base+j*2+1
-        index[at++]=advance?base+2*(++i):base+2*(++j)+1
+        const left=base+i*2,right=base+j*2+1
+        const next=advance?base+2*(++i):base+2*(++j)+1
+        if(index[at]!==left||index[at+1]!==right||index[at+2]!==next){
+          index[at]=left
+          index[at+1]=right
+          index[at+2]=next
+          cutChanged=true
+        }
+        at+=3
       }
     }
     zip(2*faceSize,false,faceIndices*2)
@@ -137,5 +145,5 @@ export function makeBlock(rows:number,arrays:Pick<typeof globalThis,'Float32Arra
     }
     return changed
   }
-  return {position,uv,color,index,faceIndices,update}
+  return {position,uv,color,index,faceIndices,update,get cutChanged(){return cutChanged}}
 }

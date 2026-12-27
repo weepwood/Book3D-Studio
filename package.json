@@ -12,6 +12,7 @@
     "bench:studio": "node scripts/studio-benchmark.mjs",
     "bench:input": "node scripts/studio-response.mjs",
     "bench:drag": "node scripts/studio-drag.mjs",
+    "bench:buffers": "node scripts/studio-buffers.mjs",
     "bench:resources": "node scripts/studio-resources.mjs",
     "inspect:binding": "node scripts/studio-poses.mjs",
     "test:binding": "vitest run --mode sweep tests/boundGeometry.test.ts tests/boundFraming.test.ts",

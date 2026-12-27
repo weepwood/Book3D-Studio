@@ -1,7 +1,7 @@
 import type * as T from 'three'
 import {DynamicDrawUsage} from 'three/src/constants.js'
 import {makeJacket} from '../../core/bound/jacket'
-import type {Section} from '../../core/bound/section'
+import {sameSection,type Section} from '../../core/bound/section'
 import type {BookConfig} from '../../core/schema'
 import type {Kit} from './runtime'
 import {writeNormals} from './normals'
@@ -39,18 +39,22 @@ export function createCover(kit:Kit,model:T.Object3D){
   mesh.castShadow=mesh.receiveShadow=true
   mesh.name='Studio binding'
   root.add(mesh)
-  let layout:BookConfig|undefined
+  let section:Section|undefined,corner:number,spine:BookConfig['spineStyle']
   function apply(b:Section,c:BookConfig){
-    data.update(b,c)
-    position.needsUpdate=true
-    if(!layout||layout.width!==c.width||layout.height!==c.height||layout.pageInset!==c.pageInset||
-      layout.boardThickness!==c.boardThickness||layout.cornerRadius!==c.cornerRadius||layout.coverFlex!==c.coverFlex){
-      layout=c
-      uv.needsUpdate=true
+    // A hovering corner changes the sheet, while the cover and the
+    // balance of the spine stay put. Never cache the artwork or lighting.
+    if(!sameSection(section,b)||spine!==c.spineStyle||corner!==c.cornerRadius){
+      data.update(b,c)
+      position.needsUpdate=true
+      if(!section||section.width!==b.width||section.height!==b.height||section.length!==b.length||
+        section.board!==b.board||section.hinge!==b.hinge||corner!==c.cornerRadius)uv.needsUpdate=true
+      writeNormals(data.position,data.index,normals)
+      normal.needsUpdate=true
+      geo.computeBoundingSphere()
+      section=b
+      corner=c.cornerRadius
+      spine=c.spineStyle
     }
-    writeNormals(data.position,data.index,normals)
-    normal.needsUpdate=true
-    geo.computeBoundingSphere()
     lining.color.set(c.paperColor)
     const u=material.uniforms
     if(u.uSpineUvScale)u.uSpineUvScale.value=1
