@@ -1,7 +1,7 @@
 import {clamp01, liftedProgress, smooth, type Pressure, type Span} from './section'
 import {boundLeaves,READ_ANGLE} from '../binding'
 
-type Travel={start:number,end:number,elapsed:number,seconds:number,speed:number}
+type Travel={start:number,end:number,elapsed:number,delay:number,seconds:number,speed:number}
 type Turn={lo:number,hi:number,p:number,velocity:number,grip:number,drag:number,held:boolean,pressure?:Pressure,travel?:Travel}
 const closePacketSeconds=.26
 
@@ -10,7 +10,7 @@ function travel(start:number,end:number,seconds:number,speed=0):Travel{
   // packet through the neighbouring stack.
   const clearance=speed>0?1-start:start
   const bounded=Math.sign(speed)*Math.min(Math.abs(speed),3*clearance/seconds)
-  return {start,end,elapsed:0,seconds,speed:bounded}
+  return {start,end,elapsed:0,delay:0,seconds,speed:bounded}
 }
 function value(t:Travel){
   const u=clamp01(t.elapsed/t.seconds)
@@ -141,6 +141,7 @@ export class LeafMotion {
   // Only a real drag replaces that curve with a manually scrubbed one.
   pause(){
     if(!this.turn?.travel||this.lid||this.lowering)return false
+    this.turn.travel.delay=0
     this.turn.held=true
     return true
   }
@@ -198,7 +199,23 @@ export class LeafMotion {
       // That page may have a much shorter duration than the cover.
       limit=Math.min(limit,this.lid.seconds-this.lid.elapsed+duration/6)
     }
-    this.tick(Math.min(elapsed,limit),duration)
+    let step=Math.min(elapsed,limit)
+    if(curve){
+      // A slow renderer can alternate a long stall with a burst of short
+      // intervals. Retain at most a quarter turn of lost time on this
+      // curve alone. Only recover it at reduced resolution. At full
+      // speed near the midpoint, add at most 15% to a short interval.
+      if(!elapsed||curve.speed||!this.travelling||this.lowering)curve.delay=0
+      else{
+        const phase=curve.elapsed/seconds
+        const gain=.15+.75*(2*phase-1)**2
+        const remaining=Math.max(0,seconds-curve.elapsed-step)
+        const extra=congested?Math.min(curve.delay,elapsed*gain,limit-step,remaining):0
+        curve.delay=Math.min(.25*seconds,curve.delay-extra+(elapsed-step))
+        step+=extra
+      }
+    }
+    this.tick(step,duration)
   }
   tick(dt:number,duration:number){
     if(this.paused)return

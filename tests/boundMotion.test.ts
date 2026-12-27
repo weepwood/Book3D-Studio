@@ -74,6 +74,60 @@ describe('embedded reading motion',()=>{
     expect(m.turn?.p).toBeLessThan(.08)
   })
 
+  it('recovers time only on slow frames and limits the acceleration near mid-turn',()=>{
+    for(const dir of [-1,1])for(const duration of [.3,.85,2]){
+      const move=()=>{
+        const m=new LeafMotion(12,2,180)
+        m.sync(12,2+dir,180,duration)
+        return m
+      }
+      const plain=move(),catching=move()
+      for(const m of [plain,catching])m.stepFrame(.48,duration)
+      const clock=(m:LeafMotion)=>m.turn!.travel!.elapsed
+      const initial=clock(plain)
+      plain.stepFrame(.016,duration)
+      expect(clock(plain)).toBeCloseTo(initial+.016,12)
+      catching.stepFrame(.016,duration,true)
+      expect(clock(catching)).toBeGreaterThan(clock(plain))
+      expect(clock(catching)-initial).toBeLessThan(2*.016)
+      let mid=0
+      while(catching.busy){
+        const s=catching.split,before=clock(catching)
+        catching.stepFrame(.016,duration,true)
+        expect(Math.abs(catching.split-s)).toBeLessThan(.25)
+        if(Math.abs(before/duration-.5)<.05){
+          mid++
+          expect(clock(catching)-before).toBeLessThanOrEqual(1.16*.016)
+        }
+      }
+      expect(mid).toBeGreaterThan(0)
+      expect(catching.settled).toBe(2+dir)
+    }
+  })
+  it('drops stalled time on a pause or a fresh clock and never advances the next sheet with it',()=>{
+    for(const how of ['pause','clock']){
+      const m=new LeafMotion(12,0,180)
+      m.sync(12,1,180,.85)
+      m.stepFrame(.6,.85,true)
+      const previous=m.turn!.travel!.elapsed
+      if(how==='pause'){
+        expect(m.pause()).toBe(true)
+        m.resume()
+      }else m.stepFrame(0,.85,true)
+      m.stepFrame(.016,.85,true)
+      expect(m.turn!.travel!.elapsed-previous).toBeCloseTo(.016,10)
+    }
+    const m=new LeafMotion(12,0,0)
+    m.sync(12,0,180,.85)
+    m.sync(12,1,180,.85)
+    m.tick(.67,.85)
+    m.stepFrame(.5,.85,true)
+    expect(m.opening).toBeLessThan(1)
+    m.stepFrame(.014,.85,true)
+    expect(m.opening).toBe(1)
+    expect(m.turn!.travel!.elapsed).toBeCloseTo(.67+.82/6+.014-.82,10)
+    expect(m.settled).toBe(0)
+  })
   it('moves one contiguous packet with identical timing at different refresh rates',()=>{
     for(const hz of [12,30,60,120,144]){
       for(const duration of [.3,.85,2]){
