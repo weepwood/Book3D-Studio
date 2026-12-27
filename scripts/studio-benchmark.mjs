@@ -1,11 +1,8 @@
 // Probe only the temporary Playwright page. The production reader never
 // polls GPU timers, wraps requestAnimationFrame or logs individual frames.
-import {chromium} from '@playwright/test'
+import {openBrowser,url} from './studio-browser.mjs'
 
-const url=new URL(process.env.STUDIO_URL||'http://127.0.0.1:4173/')
-if(!['127.0.0.1','localhost','[::1]'].includes(url.hostname))throw Error('仅支持本地预览')
 const dpr=Number(process.env.STUDIO_DPR||1)
-const hardware=process.env.BOOK3D_HARDWARE_GPU==='1'
 
 function instrument(){
   if(window===top||!new URLSearchParams(location.search).has('studio'))return
@@ -82,10 +79,7 @@ function summarize(frames){
   return phases
 }
 
-const browser=await chromium.launch({
-  executablePath:process.env.BOOK3D_CHROMIUM_EXECUTABLE||undefined,
-  args:hardware?[]:['--use-angle=swiftshader','--enable-unsafe-swiftshader']
-})
+const browser=await openBrowser()
 try{
   const page=await browser.newPage({viewport:{width:1360,height:850},deviceScaleFactor:dpr})
   const errors=[]

@@ -1,10 +1,8 @@
 // Pose only the temporary Playwright reader. No pause/debug interface is
 // added to the public application. The regular PNG path renders every pose.
-import {chromium} from '@playwright/test'
+import {openBrowser,url} from './studio-browser.mjs'
 import {mkdir,writeFile} from 'node:fs/promises'
 
-const url=new URL(process.env.STUDIO_URL||'http://127.0.0.1:4173/')
-if(!['127.0.0.1','localhost','[::1]'].includes(url.hostname))throw Error('仅支持本地预览')
 const dir='test-results/studio-poses'
 const samples=[
   {pageCount:2,pageIndex:0,title:'Field Journal',spineStyle:'square',coverColor:'#76392e',inkColor:'#ead5a5'},
@@ -54,10 +52,7 @@ async function pose({mode,percent}){
   return {src,opening,progress,settled}
 }
 
-const browser=await chromium.launch({
-  executablePath:process.env.BOOK3D_CHROMIUM_EXECUTABLE||undefined,
-  args:process.env.BOOK3D_HARDWARE_GPU==='1'?[]:['--use-angle=swiftshader','--enable-unsafe-swiftshader']
-})
+const browser=await openBrowser()
 try{
   const frames=[]
   for(const sample of samples){

@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "bench:studio": "node scripts/studio-benchmark.mjs",
+    "bench:input": "node scripts/studio-response.mjs",
     "inspect:binding": "node scripts/studio-poses.mjs",
     "test:binding": "vitest run --mode sweep tests/boundGeometry.test.ts tests/boundFraming.test.ts",
     "test:binding:stress": "vitest run --mode stress tests/boundGeometry.test.ts",
