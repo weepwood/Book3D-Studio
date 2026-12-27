@@ -164,6 +164,14 @@ export class LeafMotion {
     }
     return this.target
   }
+  // A stalled event loop should not carry a fast turn from the table to
+  // the other side in one frame. Keep normal cadence at 30 Hz and above,
+  // with at least six steps for longer, uninterrupted automatic turns.
+  stepFrame(elapsed:number,duration:number){
+    const seconds=this.turn?.travel?.seconds??this.lid?.seconds??duration
+    const limit=Math.min(1/12,Math.max(1/30,seconds/6))
+    this.tick(Math.min(elapsed,limit),duration)
+  }
   tick(dt:number,duration:number){
     if(this.paused)return
     // Complete the packet already in flight before closing. Otherwise

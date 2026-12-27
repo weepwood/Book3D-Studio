@@ -118,9 +118,16 @@ export class StudioDriver{
     this.request()
   }
   request=()=>{
-    if(this.animation||!this.store||this.stopped||this.lost||this.host.document.hidden)return
-    this.animation=this.host.requestAnimationFrame(this.frame)
+    if(!this.store||this.stopped||this.lost||this.host.document.hidden)return
+    // Begin travel when the gesture or command arrives. Waiting until the
+    // first idle-to-active frame would submit the resting pose again.
+    if(!this.clock&&this.ready&&this.motion.busy)this.clock=this.host.performance.now()
+    if(this.animation)return
+    this.animation=this.host.requestAnimationFrame(this.onFrame)
   }
+  // A frame's shared vsync timestamp can predate the input that woke us.
+  // Sample the same clock as request() when the callback actually runs.
+  private onFrame=()=>this.frame(this.host.performance.now())
   private build(){
     const {scene}=this.store!
     const model=scene.getObjectByName('book')
@@ -179,8 +186,8 @@ export class StudioDriver{
       if(this.complete)this.build()
       if(!this.cover){this.request();return}
     }
-    const dt=this.clock?Math.min(.22,Math.max(0,time-this.clock)*.001):0
-    this.motion.tick(dt,this.c.pageDuration)
+    const dt=this.clock?Math.max(0,time-this.clock)*.001:0
+    this.motion.stepFrame(dt,this.c.pageDuration)
     this.clock=this.motion.busy?time:0
     const b=bindingSection(this.c,this.motion.opening,this.motion.split)
     if(this.dirty||dt||this.motion.busy){

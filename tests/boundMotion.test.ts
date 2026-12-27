@@ -28,6 +28,27 @@ function settle(m:LeafMotion,dt=1/60,duration=.85){
   return elapsed
 }
 describe('embedded reading motion',()=>{
+  it('does not skip a fast turn after a long frame, and respects normal refresh rates',()=>{
+    for(const duration of [.3,.85,2]){
+      const m=new LeafMotion(40,0,180)
+      m.sync(40,1,180,duration)
+      const exact=new LeafMotion(40,0,180)
+      exact.sync(40,1,180,duration)
+      for(const dt of [1/30,1/60,1/120]){
+        m.stepFrame(dt,duration)
+        exact.tick(dt,duration)
+        expect(m.turn?.p).toEqual(exact.turn?.p)
+      }
+      let n=0
+      while(m.busy&&n++<40){
+        const before=m.split
+        m.stepFrame(.48,duration)
+        expect(m.split-before).toBeLessThan(.25)
+      }
+      expect(m.settled).toBe(1)
+    }
+  })
+
   it('moves one contiguous packet with identical timing at different refresh rates',()=>{
     for(const hz of [12,30,60,120,144]){
       for(const duration of [.3,.85,2]){
