@@ -12,15 +12,33 @@ export function triangleContact(a: Triangle, b: Triangle, eps = 1e-7): ContactKi
   const axis=na.clone().cross(nb)
   if(axis.lengthSq()<1e-16){
     if(da.some(d=>Math.abs(d)>eps)||db.some(d=>Math.abs(d)>eps))return 'none'
-    // Clip A against the three inward half planes of B; measure overlap area.
+    // Check separating axes from BOTH triangles. Expanding only B by eps
+    // can turn a narrow miss at its acute tip into an apparent overlap.
+    const inward=new Vector3(),edge=new Vector3()
+    const gap=(v:Vector3[],other:Vector3[],normal:Vector3)=>{
+      let least=Infinity
+      for(let i=0;i<3;i++){
+        const p=v[i]
+        inward.crossVectors(normal,edge.subVectors(v[(i+1)%3],p)).normalize()
+        const extent=Math.max(inward.dot(other[0]),inward.dot(other[1]),inward.dot(other[2]))
+        least=Math.min(least,extent-inward.dot(p))
+      }
+      return least
+    }
+    const overlap=Math.min(gap(av,bv,na),gap(bv,av,nb))
+    if(overlap< -eps)return 'none'
+    if(overlap<=0)return 'touch'
+    // Clip against the actual boundaries. The tolerance classifies
+    // proximity but must not enlarge the area of either triangle.
     let poly=av.map(p=>p.clone())
     for(let i=0;i<3;i++){
-      const p=bv[i], inward=nb.clone().cross(bv[(i+1)%3].clone().sub(p)).normalize()
+      const p=bv[i]
+      inward.crossVectors(nb,edge.subVectors(bv[(i+1)%3],p)).normalize()
       const next:Vector3[]=[]
       for(let j=0;j<poly.length;j++){
         const x=poly[j],y=poly[(j+1)%poly.length],dx=inward.dot(x.clone().sub(p)),dy=inward.dot(y.clone().sub(p))
-        if(dx>=-eps)next.push(x)
-        if((dx>=-eps)!==(dy>=-eps))next.push(x.clone().lerp(y,Math.max(0,Math.min(1,dx/(dx-dy)))))
+        if(dx>=0)next.push(x)
+        if((dx>=0)!==(dy>=0))next.push(x.clone().lerp(y,dx/(dx-dy)))
       }poly=next
     }
     if(!poly.length)return 'none'
