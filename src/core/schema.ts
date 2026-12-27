@@ -1,6 +1,7 @@
 import {bindingThickness,fitBinding} from './binding'
 export type BookConfig = {
   version: 1
+  ornament: boolean
   title: string
   subtitle: string
   author: string
@@ -49,7 +50,7 @@ export type BookConfig = {
   interaction: 'orbit' | 'hover' | 'click'
 }
 export const defaults: BookConfig = {
-  version: 1, title: 'The Art of Making', subtitle: 'FIELD NOTES / VOLUME 01',
+  version: 1, ornament:true, title: 'The Art of Making', subtitle: 'FIELD NOTES / VOLUME 01',
   author: 'STUDIO EDITIONS', width: 150, height: 220, thickness: bindingThickness(12,2.5), autoThickness:true, boardThickness: 2.5, cornerRadius: 1.2, pageInset: 2.5,
   spineStyle: 'rounded', coverFlex: .28, pageCoupling: .45,
   coverColor: '#354d40', paperColor: '#e8dfca', inkColor: '#dec48d',
@@ -68,6 +69,8 @@ export function parseConfig(raw: unknown): BookConfig {
   const v = raw as Record<string, unknown>
   if(v.version !== 1) throw new Error('不支持的项目版本')
   const out = {...defaults}
+  if(v.ornament!==undefined && typeof v.ornament!=='boolean')throw Error('无效封面装饰')
+  out.ornament=v.ornament??false
   for (const k of Object.keys(ranges) as (keyof typeof ranges)[]) {
     const x = v[k] ?? defaults[k]
     const [min,max] = ranges[k]

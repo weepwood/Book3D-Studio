@@ -70,12 +70,22 @@ export function pageTexture(c:BookConfig,index:number,flip:boolean,invalidate:()
   const w=canvas.width,h=canvas.height,s=w/640,px=(n:number)=>n*s
   if(index>=0){ctx.save();ctx.fillStyle=paperGrainPattern(ctx);ctx.fillRect(0,0,w,h);ctx.restore()}
   if(index>=0&&index<c.pageCount){
-    const [chapter,title,text]=passages[Math.floor(index/2)%passages.length]
+    const [chapter,title,text]=passages[index%passages.length]
     ctx.fillStyle='#38372e';ctx.font=px(18)+'px serif';ctx.fillText('FIELD NOTES  /  '+chapter,px(48),px(65))
     ctx.strokeStyle='#a6a18e';ctx.beginPath();ctx.moveTo(px(48),px(84));ctx.lineTo(w-px(48),px(84));ctx.stroke()
     ctx.font=px(38)+'px Georgia';ctx.fillText(index===0?c.title:title,px(48),h*.23,w-px(96))
     ctx.font=px(24)+'px Georgia';let y=h*.34
-    for(let paragraph=0;paragraph<2;paragraph++){let line='';for(const word of text.split(' ')){const next=line?line+' '+word:word;if(ctx.measureText(next).width>w-px(96)){if(y>h-px(90))break;ctx.fillText(line,px(48),y);y+=px(34);line=word}else line=next}if(line&&y<=h-px(90)){ctx.fillText(line,px(48),y);y+=px(34)}y+=px(24);if(y>h*.77)break}
+    let line=''
+    for(const word of text.split(' ')){
+      const next=line?line+' '+word:word
+      if(line && ctx.measureText(next).width>w-px(96)){
+        if(y>h-px(90))break
+        ctx.fillText(line,px(48),y)
+        y+=px(34)
+        line=word
+      }else line=next
+    }
+    if(line && y<=h-px(90))ctx.fillText(line,px(48),y)
     ctx.font=px(18)+'px serif';ctx.textAlign='center';ctx.fillText(String(index+1),w/2,h-px(42))
   }
   const texture=new T.CanvasTexture(canvas);texture.colorSpace=T.SRGBColorSpace;texture.anisotropy=8
@@ -89,7 +99,7 @@ export function pageTexture(c:BookConfig,index:number,flip:boolean,invalidate:()
   if(c.pageImages[index])load(c.pageImages[index],im=>{paint(own,im,c.paperColor);redraw()})
   const opposite=index%2===0?index+1:index-1
   if(index>=0&&index<c.pageCount&&opposite>=0&&opposite<c.pageCount&&c.pageBleed>0){
-    reverse=canvas.cloneNode() as HTMLCanvasElement;const g=reverse.getContext('2d')!,fs=px(24),gap=px(34),mx=px(48);g.fillStyle='#ffffff';g.fillRect(0,0,w,h);g.fillStyle='#302e28';g.font=fs+'px Georgia';const text=passages[Math.floor(opposite/2)%passages.length][2];let line='',y=h*.34;for(const word of (text+' '+text).split(' ')){const next=line?line+' '+word:word;if(g.measureText(next).width>w-px(96)){if(y>h-px(90))break;g.fillText(line,mx,y);y+=gap;line=word}else line=next}if(line&&y<=h-px(90))g.fillText(line,mx,y);redraw();if(c.pageImages[opposite])load(c.pageImages[opposite],im=>{if(reverse){paint(reverse,im,'#ffffff');redraw()}})
+    reverse=canvas.cloneNode() as HTMLCanvasElement;const g=reverse.getContext('2d')!,fs=px(24),gap=px(34),mx=px(48);g.fillStyle='#ffffff';g.fillRect(0,0,w,h);g.fillStyle='#302e28';g.font=fs+'px Georgia';const text=passages[opposite%passages.length][2];let line='',y=h*.34;for(const word of text.split(' ')){const next=line?line+' '+word:word;if(g.measureText(next).width>w-px(96)){if(y>h-px(90))break;g.fillText(line,mx,y);y+=gap;line=word}else line=next}if(line&&y<=h-px(90))g.fillText(line,mx,y);redraw();if(c.pageImages[opposite])load(c.pageImages[opposite],im=>{if(reverse){paint(reverse,im,'#ffffff');redraw()}})
   }
   return texture
 }

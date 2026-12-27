@@ -61,7 +61,7 @@ jobs:
           node-version: '22'
       - run: npm ci --no-audit --no-fund
       - run: npx playwright install --with-deps chromium
-      - run: npm run test:browser -- browser-tests/original-reader.spec.ts
+      - run: npm run test:browser -- browser-tests/original-reader.spec.ts browser-tests/studio-view.spec.ts
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

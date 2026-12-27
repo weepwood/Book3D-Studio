@@ -1,3 +1,4 @@
+import {drawOrnament,titleLayout} from './coverLayout'
 import {applyFinish,stockMap} from './coverFinish'
 import * as T from 'three'
 import type { BookConfig } from './schema'
@@ -38,10 +39,11 @@ export function cover(c:BookConfig,face:'cover'|'back'|'spine'='cover',plate=fal
   ctx.fillStyle=pigment;ctx.textAlign='center'
   ctx.font=(21*s)+'px sans-serif';ctx.fillText(c.subtitle,el.width/2,el.height*.18,el.width-130*s)
   ctx.font='bold '+(78*s)+'px Georgia, serif'
-  const words=c.title.split(/\s+/);let lines:string[]=[],line=''
-  for(const word of words){const next=line?line+' '+word:word;if(line && ctx.measureText(next).width>el.width-140*s){lines.push(line);line=word}else line=next}
-  if(line)lines.push(line);lines=lines.slice(0,6)
-  lines.forEach((s2,i)=>ctx.fillText(s2,el.width/2,el.height*.46+(i-(lines.length-1)/2)*85*s,el.width-140*s))
+  const {lines,step}=titleLayout(c.title,el.width-140*s,el.height,text=>ctx.measureText(text).width)
+  ctx.font='bold '+(step*78/85)+'px Georgia, serif'
+  const center=el.height*(c.ornament ? .375 : .46)
+  lines.forEach((text,i)=>ctx.fillText(text,el.width/2,center+(i-(lines.length-1)/2)*step,el.width-140*s))
+  if(c.ornament && !c.coverImage)drawOrnament(ctx,el.width,el.height)
   ctx.font=(20*s)+'px sans-serif';ctx.fillText(c.author,el.width/2,el.height*.84,el.width-130*s)
   }else{ctx.fillStyle=pigment;ctx.textAlign='center';ctx.textBaseline='middle';if(face==='spine'){ctx.translate(el.width/2,el.height/2);ctx.rotate(-Math.PI/2);ctx.font='bold '+Math.min(56,el.width*.62)+'px Georgia';ctx.fillText(c.spineText||c.title,0,0,el.height*.85);ctx.setTransform(1,0,0,1,0,0)}else{ctx.font='38px Georgia';ctx.fillText(c.backText,el.width/2,el.height*.5,el.width*.86)}}
   const map=texture(el)
@@ -213,7 +215,7 @@ export function createBook(c:BookConfig, invalidate:()=>void,warm?:(texture:T.Te
   const updateAppearance=(next:BookConfig)=>{
     const previous=current;current=next;pages.update(next)
     if(leafCount(previous)!==leafCount(next)||previous.coverFlex!==next.coverFlex||previous.pageCoupling!==next.pageCoupling){const angle=last;last=-1;setOpening(angle)}
-    const keys=['coverColor','inkColor','title','subtitle','author','finish'] as const
+    const keys=['coverColor','inkColor','ornament','title','subtitle','author','finish'] as const
     const common=keys.some(k=>previous[k]!==next[k])
     for(const [face,mat] of faces){
       const fields=([face+'Image',face+'Zoom',face+'X',face+'Y',face+'Text'] as (keyof BookConfig)[])

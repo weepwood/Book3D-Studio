@@ -79,8 +79,18 @@ TURBOPACK.push(["studio.js",990001,e=>{
     })
     // Reserve one endpaper leaf on each side, outside Studio's page numbering.
     const offset=original?0:1
-    const logo=base.pageImages[0]
-    const images=original?pages:[logo,logo,...pages,...(pages.length%2?['#f8f4ea']:[]),logo,logo]
+    // Color strings fall back to the demo logo in the page shader.
+    let endpaper
+    if(!original){
+      const paper=document.createElement('canvas')
+      paper.width=paper.height=16
+      const ctx=paper.getContext('2d')
+      ctx.fillStyle=settings.paperColor
+      ctx.fillRect(0,0,16,16)
+      window.studioPaper=paper
+      endpaper=paper.toDataURL()
+    }
+    const images=original?pages:[endpaper,endpaper,...pages,...(pages.length%2?[endpaper]:[]),endpaper,endpaper]
     const initialBooks=[original?base:{...base,stackThicknessPct,tintedLeaves:undefined,folios:undefined,pageColor:settings.paperColor,material:{...base.material,material},pageImages:images,
       pageCount:images.length,startPage:index+offset}]
     let current=index, opened=reading

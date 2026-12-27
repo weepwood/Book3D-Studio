@@ -7,12 +7,15 @@ if (studioEmbedded) {
   const invalidate=()=>state?.invalidate()
   const clamp=(v,min,max)=>Math.max(min,Math.min(max,v))
   const reset=()=>Object.assign(pose,{x:0,y:0,zoom:1,panX:0,panY:0})
-  window.studioRemember=()=>({...pose,view,orbit})
+  let readingPose=null
+  window.studioRemember=()=>({...pose,view,orbit,readingPose})
   window.studioRestore=value=>{
     if(value){
       view=value.view
       orbit=value.orbit
-      Object.assign(pose,value)
+      const {view:_,orbit:__,readingPose:saved,...transform}=value
+      readingPose=saved
+      Object.assign(pose,transform)
     }
   }
   window.studioArtwork=async (maps,valid)=>{
@@ -33,7 +36,16 @@ if (studioEmbedded) {
     invalidate()
   }
   window.studioPose=(next,rotate,revision)=>{
-    if(next!==view || rotate!==orbit || revision!==pose.revision) reset()
+    if(revision!==pose.revision){
+      readingPose=null
+      reset()
+    }else if(rotate!==orbit){
+      if(rotate)readingPose={...pose}
+      else{
+        if(readingPose)Object.assign(pose,readingPose)
+        readingPose=null
+      }
+    }else if(next!==view)reset()
     view=next
     orbit=rotate
     pose.revision=revision
@@ -97,16 +109,23 @@ if (studioEmbedded) {
     const fixed=angles[view]
     const rad=Math.PI/180
     pivot.rotation.set((fixed?.[0]??(c.pitch-12)*rad)+pose.x,(fixed?.[1]??(c.yaw+28)*rad)+pose.y,0,'YXZ')
-    if(fixed)pivot.quaternion.premultiply(pivot.parent.quaternion.clone().invert())
+    // Remove the showcase entrance in Studio. Hand the orientation back
+    // to the reading rig continuously as the cover opens.
+    const spread=clamp(window.studioCoverProgress?.current??0,0,1)
+    if(!fixed && spread<1){
+      const readingRotation=pivot.quaternion.clone()
+      pivot.rotation.set((c.pitch+4)*rad+pose.x,(c.yaw+58)*rad+pose.y,3*rad,'YXZ')
+      pivot.quaternion.premultiply(pivot.parent.quaternion.clone().invert())
+      pivot.quaternion.slerp(readingRotation,spread*spread*(3-2*spread))
+    }else if(fixed)pivot.quaternion.premultiply(pivot.parent.quaternion.clone().invert())
     // Fit a complete spread in the editor even when both inspectors are open.
     // Keep space for the overlaid toolbar and the page counter.
     const height=Math.max(1,innerHeight)
     const safeHeight=Math.max(.55,Math.min(.94,(height-155)/height/.80))
-    const spread=clamp(window.studioCoverProgress?.current??0,0,1)
     const widthLimit=Math.max(1,innerWidth-32)/height/(.69+.35*spread)
     const fit=pose.zoom*Math.min(safeHeight,widthLimit)/Math.max(1,c.height/220,c.width/150)
     pivot.scale.set(fit*c.width/150,fit*c.height/220,fit)
-    pivot.position.set(pose.panX,pose.panY+1.5,0)
+    pivot.position.set(pose.panX,pose.panY+1.5+.85*(1-spread),0)
     for(const name of ['cover_1','cover_2']){
       const mesh=model.getObjectByName(name)
       if(mesh?.geometry)shape(mesh,c)
@@ -122,6 +141,12 @@ if (studioEmbedded) {
     pivot.parent.updateMatrixWorld(true)
     model.traverse(node=>{
       const u=node.material?.uniforms
+      // The lining on the board has its own shader, separate from the moving leaf.
+      const lining=u?.uPageDiffuseMap?.value
+      if(lining?.image?.src?.endsWith('/images/presslogo.png')){
+        lining.image=window.studioPaper
+        lining.needsUpdate=true
+      }
       if(u?.uBackBleedScale && u.uPageMapRepeat?.value.x===1)u.uBackBleedScale.value=c.pageBleed/.065
       if(node.name==='cover_1' && u){
         if(u.shininess)u.shininess.value=8.2*(1.68-c.roughness)*(c.finish==='gloss'?3:1)
@@ -132,14 +157,24 @@ if (studioEmbedded) {
   window.studioSetup=store=>{
     state=store
     const {gl}=store, render=gl.render.bind(gl)
+    let shadowPlane
     gl.render=(scene,camera)=>{
       if(scene!==store.scene)return render(scene,camera)
       apply(scene)
       const lights=scene.children.filter(o=>o.isDirectionalLight)
       const intensities=lights.map(o=>o.intensity)
       lights.forEach(o=>o.intensity*=config.light/3)
+      if(!shadowPlane?.parent)scene.traverse(node=>{
+        if(node.material?.isShadowMaterial)shadowPlane=node
+      })
+      const receiver=shadowPlane?.material
+      const opacity=receiver?.opacity
+      if(receiver)receiver.opacity*=.52
       try{return render(scene,camera)}
-      finally{lights.forEach((o,i)=>o.intensity=intensities[i])}
+      finally{
+        if(receiver)receiver.opacity=opacity
+        lights.forEach((o,i)=>o.intensity=intensities[i])
+      }
     }
   }
   window.studioCapture=async(scale,transparent,edge)=>{

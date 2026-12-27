@@ -172,7 +172,7 @@ export function OriginalBook(props:Props){
       }
     },110)
     return ()=>{disposed=true;updating.current=false;clearTimeout(timer)}
-  },[generation,c.title,c.coverColor,c.inkColor,c.author,c.subtitle,
+  },[generation,c.ornament,c.title,c.coverColor,c.inkColor,c.author,c.subtitle,
      c.backText,c.spineText,c.coverImage,c.backImage,c.spineImage,c.coverZoom,c.coverX,c.coverY,c.backZoom,c.backX,c.backY,c.spineZoom,c.spineX,c.spineY])
   useEffect(()=>reader.current?.updateStudioBook?.(c.pageIndex,c.opening>=READ_ANGLE,c),[c])
   useEffect(()=>reader.current?.studioPose(view,orbit,revision),[view,orbit,revision])
