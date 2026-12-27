@@ -85,6 +85,53 @@ describe('embedded reading motion',()=>{
       expect(m.spans(.45).map(s=>[s.lo,s.hi])).toEqual([[0,i+1],[i+1,4]])
     }
   })
+  it('finishes in-flight and queued paper continuously before a close or a quick reopen',()=>{
+    for(const reopen of [false,true])for(const at of [.14,.32,.48]){
+      const m=new LeafMotion(40,2,180)
+      m.sync(40,3,180,.85)
+      m.tick(at,.85)
+      m.sync(40,12,180,.85)
+      m.tick(.016,.85)
+      m.sync(40,12,0,.85)
+      let step=0,concurrent=false
+      for(let k=0;k<240;k++){
+        const split=m.split
+        if(k===6&&reopen)m.sync(40,12,180,.85)
+        m.tick(1/120,.85)
+        step=Math.max(step,Math.abs(split-m.split))
+        if(m.opening<1&&m.turn)concurrent=true
+      }
+      expect(step).toBeLessThan(.5)
+      expect(concurrent).toBe(false)
+      expect([m.busy,m.settled,m.opening]).toEqual([false,12,+reopen])
+    }
+  })
+  it('waits for full opening, then turns to the latest requested spread',()=>{
+    const m=new LeafMotion(40,3,0)
+    m.sync(40,3,180,.85)
+    m.tick(.25,.85)
+    m.sync(40,12,180,.85)
+    m.sync(40,7,180,.85)
+    m.tick(.25,.85)
+    expect([m.settled,m.target,m.turn]).toEqual([3,7,undefined])
+    m.tick(.33,.85)
+    expect(m.opening).toBe(1)
+    expect(m.turn?.p).toBeLessThan(.001)
+    settle(m)
+    expect(m.settled).toBe(7)
+  })
+  it('lowers a hovered corner before the front board moves',()=>{
+    const m=new LeafMotion(12,2,180)
+    m.hint(-1,1,.18);m.tick(.4,.85)
+    const lifted=m.spans(0)
+    m.sync(12,2,0,.85)
+    expect(m.spans(0)).toEqual(lifted)
+    m.tick(.04,.85)
+    expect(m.opening).toBe(1)
+    expect(Math.abs(m.spans(0)[1].lift)).toBeLessThan(.18)
+    settle(m)
+    expect(m.opening).toBe(0)
+  })
   it('preserves the curve when interrupted and snaps on reduced motion or a new binding',()=>{
     const m=new LeafMotion(40,10,0)
     m.sync(40,10,180,.85);m.tick(.42,.85)

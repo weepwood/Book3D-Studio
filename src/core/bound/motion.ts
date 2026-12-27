@@ -3,6 +3,7 @@ import {boundLeaves,READ_ANGLE} from '../binding'
 
 type Travel={start:number,end:number,elapsed:number,seconds:number,speed:number}
 type Turn={lo:number,hi:number,p:number,velocity:number,grip:number,drag:number,held:boolean,travel?:Travel}
+const closePacketSeconds=.26
 
 function travel(start:number,end:number,seconds:number,speed=0):Travel{
   // Bound the Hermite tangent so a reversal can brake without pushing a
@@ -31,7 +32,6 @@ export class LeafMotion {
   leaves:number
   opening:number
   private lid?:Travel
-  private closingIndex?:number
   turn?:Turn
   private hover=0
   private hoverGoal=0
@@ -71,7 +71,6 @@ export class LeafMotion {
   }
   sync(count:number,index:number,opening:number,duration:number,reduce=false){
     const leaves=boundLeaves(count),amount=spreadAmount(opening)
-    this.closingIndex=undefined
     if(leaves!==this.leaves||reduce){
       this.leaves=leaves
       this.settled=this.target=index
@@ -81,32 +80,29 @@ export class LeafMotion {
       this.hover=this.hoverGoal=0
       if(reduce){this.lid=undefined;this.opening=amount;return}
     }
-    if((this.lid?.end??this.opening)!==amount){
-      this.lid=travel(this.opening,amount,.82*Math.max(.22,Math.sqrt(Math.abs(amount-this.opening))),this.lid?speed(this.lid):0)
+    const redirect=(this.lid?.end??this.opening)!==amount
+    if(redirect){
+      const seconds=.82*Math.max(.22,Math.sqrt(Math.abs(amount-this.opening)))
+      this.lid=this.opening===amount?undefined:travel(this.opening,amount,seconds,this.lid?speed(this.lid):0)
       this.hoverGoal=0
+      if(this.hover&&!this.turn&&amount<1)this.lowering={lift:this.hover,elapsed:0}
     }
-    if(amount<1||this.opening===0){
-      if(this.turn&&this.opening>0){
-        this.aim(+(index===this.turn.hi),Math.min(.48,duration))
-        this.closingIndex=index
-      }else{
-        this.settled=index
-        this.turn=undefined
-      }
+    if(this.opening<1){
+      // Remember input during the cover sweep. Changing the split here
+      // would instantly transfer a group of sheets between the boards.
       this.target=index
-      this.hover=this.hoverGoal=0
-      this.lowering=undefined
+      if(!this.opening||!this.lid)this.settled=index
       return
     }
-    if(index===this.target)return
+    if(index===this.target&&(!redirect||!this.turn))return
     this.target=index
     if(!this.turn){
-      this.begin(duration,this.nextGrip)
+      this.begin(amount===1?duration:closePacketSeconds,this.nextGrip)
     }else{
       const t=this.turn
       this.fast=true
       const end=+(index>=(t.hi+t.lo)*.5)
-      this.aim(end,duration*.58)
+      this.aim(end,amount===1?duration*.58:closePacketSeconds)
     }
     this.nextGrip=-.65
   }
@@ -158,11 +154,22 @@ export class LeafMotion {
     return this.target
   }
   tick(dt:number,duration:number){
-    if(this.lid){
+    // Complete the packet already in flight before closing. Otherwise
+    // two unrelated mesh layouts (page turn and cover lag) can exchange
+    // places in mid-air. A reopen can still retarget either movement.
+    if(this.lid&&!this.turn&&!this.lowering){
       const t=this.lid
       t.elapsed+=dt
       this.opening=value(t)
-      if(t.elapsed>=t.seconds){this.opening=t.end;this.lid=undefined}
+      if(t.elapsed>=t.seconds){
+        this.opening=t.end
+        this.lid=undefined
+        if(this.opening===1){
+          this.begin(duration,this.nextGrip)
+          this.nextGrip=-.65
+          dt=t.elapsed-t.seconds
+        }else this.settled=this.target
+      }
     }
     const t=this.turn
     if(this.lowering){
@@ -181,10 +188,8 @@ export class LeafMotion {
       if(curve.elapsed>=curve.seconds){
         this.settled=curve.end?t.hi:t.lo
         this.turn=undefined
-        if(this.closingIndex!==undefined){
-          this.settled=this.closingIndex
-          this.closingIndex=undefined
-        }else this.begin(duration*(this.fast?.62:1),this.nextGrip)
+        this.hover=this.hoverGoal=0
+        this.begin(this.lid?closePacketSeconds:duration*(this.fast?.62:1),this.nextGrip)
         this.fast=false
       }
     }
